@@ -1,0 +1,42 @@
+import { useEffect } from 'react';
+import { MapContainer, TileLayer, Polyline, CircleMarker, Tooltip, useMap } from 'react-leaflet';
+import { decodePolyline } from '../lib/polyline.js';
+
+const DEFAULT_CENTER = [47.5615, -52.7126]; // St. John's, NL — used only when no location is available
+
+function FitBounds({ points }) {
+  const map = useMap();
+  useEffect(() => {
+    if (points.length > 1) map.fitBounds(points, { padding: [40, 40], animate: false });
+    else if (points.length === 1) map.setView(points[0], 14, { animate: false });
+  }, [map, JSON.stringify(points)]);
+  return null;
+}
+
+const COLORS = { origin: '#1d7a46', waypoint: '#c47f00', destination: '#b3261e', me: '#1a57d6' };
+
+export function MapView({ stops = [], polyline, me }) {
+  const line = polyline ? decodePolyline(polyline) : [];
+  const stopPts = stops.map((s) => [s.lat, s.lng]);
+  const fitPts = line.length ? line : me ? [[me.lat, me.lng], ...stopPts] : stopPts;
+
+  return (
+    <MapContainer center={me ? [me.lat, me.lng] : DEFAULT_CENTER} zoom={12} className="map" aria-label="Route map">
+      <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' />
+      {line.length > 0 && <Polyline positions={line} pathOptions={{ color: '#1a57d6', weight: 5, opacity: 0.8 }} />}
+      {stops.map((s, i) => (
+        <CircleMarker key={`${s.label}-${i}`} center={[s.lat, s.lng]} radius={9}
+                      pathOptions={{ color: '#fff', weight: 2, fillColor: COLORS[s.kind], fillOpacity: 1 }}>
+          <Tooltip>{i === 0 ? 'Start' : s.kind === 'destination' ? 'Destination' : `Stop ${i}`}: {s.label}</Tooltip>
+        </CircleMarker>
+      ))}
+      {me && (
+        <CircleMarker center={[me.lat, me.lng]} radius={7} pathOptions={{ color: '#fff', weight: 3, fillColor: COLORS.me, fillOpacity: 1 }}>
+          <Tooltip>You (±{me.accuracyM ?? '?'} m)</Tooltip>
+        </CircleMarker>
+      )}
+      <FitBounds points={fitPts} />
+    </MapContainer>
+  );
+}

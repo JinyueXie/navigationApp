@@ -1,0 +1,32 @@
+import express from 'express';
+import helmet from 'helmet';
+import cors from 'cors';
+import crypto from 'node:crypto';
+import rateLimit from 'express-rate-limit';
+import pinoHttp from 'pino-http';
+import { config } from './config/index.js';
+import { api } from './routes/index.js';
+import { errorHandler, notFoundHandler } from './middleware/errors.js';
+
+export function createApp() {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  app.use(pinoHttp({
+    genReqId: (req) => req.get('x-request-id') ?? crypto.randomUUID(),
+    // Redact secrets and personal data from logs. Bodies (which contain locations) are never logged.
+    redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'],
+    autoLogging: config.NODE_ENV !== 'test',
+    level: config.NODE_ENV === 'test' ? 'silent' : 'info',
+  }));
+  app.use(helmet());
+  app.use(cors({ origin: config.CORS_ORIGIN.split(','), allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'] }));
+  app.use(express.json({ limit: '50kb' }));
+  app.use(rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false }));
+
+  app.use('/api', api);
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+  return app;
+}

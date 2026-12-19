@@ -1,0 +1,41 @@
+# Regression tests on every push / PR (capability I requirement).
+name: CI
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: hariat_nav
+          POSTGRES_USER: nav_owner
+          POSTGRES_PASSWORD: ci_owner_pw
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nav_owner -d hariat_nav"
+          --health-interval 5s --health-retries 10
+    env:
+      PGHOST: localhost
+      PGPASSWORD: ci_owner_pw
+      POSTGRES_USER: nav_owner
+      POSTGRES_DB: hariat_nav
+      APP_DB_PASSWORD: ci_app_pw
+      DATABASE_URL: postgres://nav_app:ci_app_pw@localhost:5432/hariat_nav
+      MAPS_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: server/package-lock.json }
+      - name: Apply schema and least-privilege role
+        run: |
+          psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 -f db/init/001_schema.sql
+          bash db/init/002_roles.sh
+      - run: npm ci
+        working-directory: server
+      - run: npm test
+        working-directory: server
+      - name: Build client
+        run: npm ci && npm run build
+        working-directory: client

@@ -1,0 +1,151 @@
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '../lib/api.js';
+import { PlaceSearch, SourceBadge } from './PlaceSearch.jsx';
+import { MapView } from './MapView.jsx';
+import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
+
+// Manual (non-AI) trip planner. This is also the fallback UI when the AI is unavailable.
+export function TripPlanner({ geo, simulated }) {
+  const [origin, setOrigin] = useState(null);
+  const [destination, setDestination] = useState(null);
+  const [waypoints, setWaypoints] = useState([]);
+  const [arriveBy, setArriveBy] = useState('');
+  const [plan, setPlan] = useState(null);
+  const [saved, setSaved] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  // One idempotency key per draft: double-clicking "Save" cannot create two trips.
+  const [idemKey, setIdemKey] = useState(() => crypto.randomUUID());
+
+  // Use current location as origin when permission is granted.
+  useEffect(() => {
+    if (geo.position && !origin) setOrigin({ label: 'Current location', ...geo.position, source: 'user' });
+  }, [geo.position]);
+
+  // Any edit invalidates the computed plan and starts a new draft.
+  useEffect(() => { setPlan(null); setSaved(null); setIdemKey(crypto.randomUUID()); }, [origin, destination, waypoints, arriveBy]);
+
+  const stops = useMemo(() => [
+    origin && { ...origin, kind: 'origin' },
+    ...waypoints.map((w) => ({ ...w, kind: 'waypoint' })),
+    destination && { ...destination, kind: 'destination' },
+  ].filter(Boolean), [origin, destination, waypoints]);
+
+  const strip = ({ source, kind, ...p }) => p; // server decides provenance
+  const body = () => ({
+    origin: strip(origin), destination: strip(destination), waypoints: waypoints.map(strip),
+    ...(arriveBy ? { arriveBy: todayAt(arriveBy) } : {}),
+  });
+
+  async function computeRoute() {
+    setBusy(true); setError(null);
+    try { setPlan(await api('/routes', { method: 'POST', body: body() })); }
+    catch (e) { setError(`Could not calculate the route: ${e.message}. Your stops are kept — try again.`); }
+    finally { setBusy(false); }
+  }
+
+  async function saveTrip() {
+    setBusy(true); setError(null);
+    try {
+      const { trip } = await api('/trips', { method: 'POST', body: body(), headers: { 'Idempotency-Key': idemKey } });
+      setSaved(trip);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
+  const move = (i, d) => setWaypoints((w) => { const c = [...w]; [c[i], c[i + d]] = [c[i + d], c[i]]; return c; });
+
+  return (
+    <div className="planner">
+      <aside className="panel">
+        <section>
+          <h3>Start</h3>
+          {origin ? (
+            <div className="chosen"><span>{origin.label}</span><SourceBadge source={origin.source} />
+              <button className="link" onClick={() => setOrigin(null)}>Change</button></div>
+          ) : (
+            <>
+              <LocationNotice geo={geo} />
+              <PlaceSearch label="Starting address" onSelect={setOrigin} />
+            </>
+          )}
+        </section>
+
+        <section>
+          <h3>Stops <small>(optional, in order)</small></h3>
+          <ol className="stops">
+            {waypoints.map((w, i) => (
+              <li key={`${w.placeId}-${i}`}>
+                <span>{w.label}</span> <SourceBadge source={w.source} />
+                <label className="dwell">stay <input type="number" min="0" max="240" value={w.dwellMin ?? 0}
+                  onChange={(e) => setWaypoints((ws) => ws.map((x, j) => (j === i ? { ...x, dwellMin: Number(e.target.value) } : x)))} /> min</label>
+                <span className="actions">
+                  <button disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">↑</button>
+                  <button disabled={i === waypoints.length - 1} onClick={() => move(i, 1)} aria-label="Move down">↓</button>
+                  <button onClick={() => setWaypoints((ws) => ws.filter((_, j) => j !== i))} aria-label="Remove">✕</button>
+                </span>
+              </li>
+            ))}
+          </ol>
+          {waypoints.length < 8 && (
+            <PlaceSearch label="Add a stop" allowCategory near={origin ?? geo.position}
+                         onSelect={(p) => setWaypoints((w) => [...w, p])} placeholder="Add a stop (name or address)" />
+          )}
+        </section>
+
+        <section>
+          <h3>Destination</h3>
+          {destination ? (
+            <div className="chosen"><span>{destination.label}</span><SourceBadge source={destination.source} />
+              <button className="link" onClick={() => setDestination(null)}>Change</button></div>
+          ) : <PlaceSearch label="Destination" near={origin ?? geo.position} onSelect={setDestination} placeholder="e.g. Avalon Mall" />}
+        </section>
+
+        <section>
+          <h3>Arrive by <small>(optional)</small></h3>
+          <input type="time" value={arriveBy} onChange={(e) => setArriveBy(e.target.value)} />
+        </section>
+
+        <button className="primary" disabled={!origin || !destination || busy} onClick={computeRoute}>
+          {busy && !plan ? 'Calculating…' : 'Calculate route'}
+        </button>
+        {error && <p className="error" role="alert">{error}</p>}
+
+        {plan && (
+          <section className="summary">
+            <div className="big">{fmtDuration(plan.route.durationS)} · {fmtDistance(plan.route.distanceM)}</div>
+            <div>ETA {fmtTime(plan.feasibility.eta)}
+              {plan.feasibility.dwellS > 0 && <> (incl. {Math.round(plan.feasibility.dwellS / 60)} min at stops)</>}</div>
+            {plan.feasibility.feasible === true && <p className="ok">✓ {plan.feasibility.reason}</p>}
+            {plan.feasibility.feasible === false && <p className="error">✗ {plan.feasibility.reason}</p>}
+            <p className="hint">
+              Route source: <SourceBadge source={plan.route.source} />
+              {!plan.route.trafficAware && ' · no live traffic'}
+            </p>
+            {saved
+              ? <p className="ok">Saved to history.</p>
+              : <button className="primary" disabled={busy} onClick={saveTrip}>Confirm &amp; save trip</button>}
+          </section>
+        )}
+        {simulated && <p className="sim-banner">Maps provider is in SIMULATED mode — places and times are demo data.</p>}
+      </aside>
+      <MapView stops={stops} polyline={plan?.route.polyline} me={geo.position} />
+    </div>
+  );
+}
+
+function LocationNotice({ geo }) {
+  if (geo.status === 'requesting') return <p className="hint">Getting your location…</p>;
+  if (geo.status === 'denied') return <p className="hint">Location access is off. Enter a starting address instead (you can enable it in browser settings).</p>;
+  if (geo.status === 'unavailable') return <p className="hint">This device can't share location. Enter a starting address.</p>;
+  if (geo.status === 'error') return <p className="hint">{geo.error}. <button className="link" onClick={geo.request}>Retry</button> or enter an address.</p>;
+  return <p><button onClick={geo.request}>Use my current location</button> <span className="hint">or enter an address:</span></p>;
+}
+
+// "16:30" -> ISO timestamp today (or tomorrow if already past) in the user's local timezone
+function todayAt(hhmm) {
+  const [h, m] = hhmm.split(':').map(Number);
+  const d = new Date(); d.setHours(h, m, 0, 0);
+  if (d < new Date()) d.setDate(d.getDate() + 1);
+  return d.toISOString();
+}
