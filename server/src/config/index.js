@@ -13,6 +13,8 @@ const schema = z.object({
   OPENAI_VISION_MODEL: z.string().optional().default(''), // optional: a separate image-capable model
   OPENAI_TRANSCRIBE_MODEL: z.string().optional().default('gpt-4o-mini-transcribe'), // speech-to-text for voice
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
+  // "e2e-scripted": a fixed, keyless model for browser E2E tests (never allowed in production).
+  AI_PROVIDER: z.enum(['openai', 'e2e-scripted']).default('openai'),
   // Auth: short-lived access token + rotating refresh token (one session row per device)
   ACCESS_TOKEN_TTL_MIN: z.coerce.number().int().min(1).max(120).default(15),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
@@ -37,6 +39,11 @@ export const config = {
 
 if (config.AUTH_SECRET_KEY && Buffer.from(config.AUTH_SECRET_KEY, 'base64').length !== 32) {
   console.error('AUTH_SECRET_KEY must be 32 bytes, base64-encoded (node -e "console.log(require(\'crypto\').randomBytes(32).toString(\'base64\'))")');
+  process.exit(1);
+}
+
+if (config.AI_PROVIDER === 'e2e-scripted' && config.NODE_ENV === 'production') {
+  console.error('AI_PROVIDER=e2e-scripted is for tests only and cannot run in production');
   process.exit(1);
 }
 

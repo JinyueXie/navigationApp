@@ -7,3 +7,11 @@ coverage/
 *.log
 .DS_Store
 server/data/
+
+# Playwright E2E output
+client/test-results/
+client/playwright-report/
+client/blob-report/
+
+# Local Claude Code settings
+.claude/

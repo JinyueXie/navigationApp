@@ -1,0 +1,73 @@
+// Key user journeys, end to end in a real browser: React app -> Express API -> PostgreSQL,
+// with simulated maps and the keyless scripted model (see playwright.config.js).
+import { test, expect } from './fixtures.js';
+
+test('ambiguous request -> pick a mall -> confirm -> trip appears in History', async ({ page, user }) => {
+  const agent = page.locator('section.agent');
+  await agent.getByRole('textbox').fill('Take me to the mall and stop for gas');
+  await agent.getByRole('button', { name: 'Plan trip' }).click();
+
+  // The planner does not guess: it asks which mall and offers verified options.
+  await expect(agent.getByText('Which mall?')).toBeVisible();
+  const options = agent.locator('ul.candidates button');
+  await expect(options).toHaveCount(2);
+  await expect(options.nth(0)).toContainText('Avalon Mall');
+  await expect(options.nth(1)).toContainText('Village Shopping Centre');
+
+  await options.filter({ hasText: 'Avalon Mall' }).click();
+
+  // A proposed plan with a gas stop; nothing is saved until Confirm.
+  await expect(agent.locator('ol.plan-stops')).toContainText('Kenmount Fuel');
+  await expect(agent.locator('ol.plan-stops')).toContainText('Avalon Mall');
+  await agent.getByRole('button', { name: 'Confirm & save' }).click();
+  await expect(agent.getByText('Saved to history.')).toBeVisible();
+
+  await page.getByRole('button', { name: 'History & privacy' }).click();
+  // The History tab also shows the "Saved preferences" table: look only at the trip table.
+  const row = page.locator('div', { has: page.getByRole('heading', { name: 'Trip history' }) }).last().locator('table tbody tr');
+  await expect(row).toHaveCount(1);
+  await expect(row.first()).toContainText('Avalon Mall');
+});
+
+test('AI unavailable -> manual fallback, and the typed request is kept', async ({ page, user }) => {
+  const agent = page.locator('section.agent');
+  const request = 'Drive me to the Village Shopping Centre please';
+  await agent.getByRole('textbox').fill(request);
+  await agent.getByRole('button', { name: 'Plan trip' }).click();
+
+  // Clear fallback message, and the user's text is still there.
+  await expect(agent.locator('.fallback')).toContainText('AI unavailable');
+  await expect(agent.locator('.fallback')).toContainText('MODEL_UNAVAILABLE');
+  await expect(agent.getByRole('textbox')).toHaveValue(request);
+
+  // The manual planner right below still works end to end.
+  await expect(page.getByRole('heading', { name: 'or plan manually' })).toBeVisible();
+  await expect(page.locator('.chosen').first()).toContainText('Current location');
+  await page.getByPlaceholder('e.g. Avalon Mall').fill('Village Shopping Centre');
+  await page.getByPlaceholder('e.g. Avalon Mall').press('Enter');
+  await page.locator('.place-search ul.candidates button').filter({ hasText: 'Village Shopping Centre' }).first().click();
+  await page.getByRole('button', { name: 'Calculate route' }).click();
+  await expect(page.locator('section.summary')).toContainText('ETA');
+});
+
+test('simulated drive -> goes off route -> route is recalculated', async ({ page, user }) => {
+  // Plan a route manually (start = the browser's location, granted in the config).
+  await expect(page.locator('.chosen').first()).toContainText('Current location');
+  await page.getByPlaceholder('e.g. Avalon Mall').fill('Avalon Mall');
+  await page.getByPlaceholder('e.g. Avalon Mall').press('Enter');
+  await page.locator('.place-search ul.candidates button').filter({ hasText: /^Avalon Mall/ }).first().click();
+  await page.getByRole('button', { name: 'Calculate route' }).click();
+  await expect(page.locator('section.summary')).toContainText('ETA');
+
+  await page.getByRole('button', { name: '▶ Start navigation' }).click();
+  const nav = page.locator('section.nav-panel');
+  await nav.getByRole('button', { name: 'Simulate drive' }).click();
+  await expect(nav.locator('.nav-status')).toContainText('On route');
+
+  await nav.getByRole('button', { name: 'Go off route' }).click();
+  const log = nav.locator('ul.nav-log');
+  await expect(log).toContainText('Taking a wrong turn (simulated)');
+  await expect(log).toContainText(/Off route by \d+ m/);
+  await expect(log).toContainText('Recalculating route from your current position');
+  await expect(log).toContainText(/New route: .* \(simulated data\)/);
+});

@@ -80,6 +80,44 @@ export function createScriptedAdapter(responses = []) {
   return adapter;
 }
 
-export const model = config.OPENAI_API_KEY && config.OPENAI_MODEL
-  ? createOpenAIAdapter({ apiKey: config.OPENAI_API_KEY, model: config.OPENAI_MODEL, timeoutMs: config.AI_TIMEOUT_MS })
-  : null; // null => AI disabled, app falls back to manual address entry
+/**
+ * Keyless model for browser E2E tests (AI_PROVIDER=e2e-scripted, simulated maps). Stateless: each turn is
+ * decided from the conversation, so any number of browser sessions can use it at once.
+ *  - "…the mall and stop for gas"  -> geocode_place("mall") -> ask_clarification (which mall?)
+ *  - the user taps a mall           -> optimize_stops (gas) -> propose_plan
+ *  - anything else                  -> the model is "unavailable", so the app's real fallback path runs
+ */
+export function createE2EModel() {
+  const tail = (messages) => {
+    const i = messages.map((m) => m.role).lastIndexOf('user');
+    return { user: String(messages[i]?.content ?? ''), tools: messages.slice(i + 1).filter((m) => m.role === 'tool') };
+  };
+  const next = (messages) => {
+    const { user, tools } = tail(messages);
+    if (/the mall and stop for gas/i.test(user)) {
+      return tools.length === 0
+        ? { tool: 'geocode_place', args: { query: 'mall' } }
+        : { tool: 'ask_clarification', args: { question: 'Which mall?', optionPlaceIds: ['mock-avalon-mall', 'mock-village-mall'] } };
+    }
+    const picked = user.match(/^I choose .+ \(placeId ([^)\s]+)\)/);
+    if (picked) {
+      const dest = picked[1];
+      if (tools.length === 0) {
+        return { tool: 'optimize_stops', args: { originPlaceId: 'current_location', destinationPlaceId: dest, keepOrder: false, objective: 'fastest', arriveByLocalTime: null, maxDetourMin: null,
+          stops: [{ category: 'gas_station', priority: 'must', requireAccessibleParking: false, fuelType: null, dwellMin: null }] } };
+      }
+      const rec = JSON.parse(tools.at(-1).content).recommendedStops ?? [];
+      return { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: dest, arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest',
+        stops: rec.map((r) => ({ placeId: r.placeId, dwellMin: r.dwellMin, priority: r.priority })), summary: 'Gas on the way, then the mall.' } };
+    }
+    return 'ERROR'; // not scripted: behave like an unavailable model
+  };
+  // A fresh one-turn adapter per call: nothing is kept between requests.
+  return { name: 'scripted', model: 'e2e-scripted', chat: ({ messages }) => createScriptedAdapter([next(messages)]).chat({ messages }) };
+}
+
+export const model = config.AI_PROVIDER === 'e2e-scripted'
+  ? createE2EModel()
+  : config.OPENAI_API_KEY && config.OPENAI_MODEL
+    ? createOpenAIAdapter({ apiKey: config.OPENAI_API_KEY, model: config.OPENAI_MODEL, timeoutMs: config.AI_TIMEOUT_MS })
+    : null; // null => AI disabled, app falls back to manual address entry
