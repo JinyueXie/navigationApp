@@ -17,6 +17,8 @@ export const MERGE_RADIUS_M = 150;    // same listing reported twice is usually 
 export const SAME_SPOT_M = 30;        // very close + somewhat similar name -> same place
 export const CONTAINER_RADIUS_M = 400; // a shop "in" a mall is within this of the mall's point
 
+// Results that ARE an address or street (not a business at one).
+const ADDRESS_TYPES = new Set(['route', 'street_address', 'premise', 'subpremise', 'intersection']);
 const CONTAINER_TYPES = new Set(['shopping_mall', 'university', 'airport', 'hospital', 'stadium', 'campus', 'school', 'park']);
 
 // Words that make two otherwise-identical names DIFFERENT navigation targets.
@@ -170,6 +172,13 @@ export function resolvePlaces(list, query = '') {
   const variants = exact.length === 1 ? top.filter((p) => p !== exact[0] && p._base.includes(q)) : [];
   if (exact.length === 1 && variants.length === 0) {
     return { status: 'unique', selectedPlaceId: exact[0].placeId, candidates, reason: `Exact name match for "${query}"; others are listed as alternatives.`, stats };
+  }
+  // The user typed a street/address ("Elizabeth Ave"): if exactly one result IS that street or address,
+  // that is the target; businesses located on the street are only alternatives (a start point needs no business).
+  const qAddr = normalizeAddress(query);
+  const addressHits = qAddr ? top.filter((p) => (p.types ?? []).some((t) => ADDRESS_TYPES.has(t)) && (normalizeAddress(p.name) === qAddr || p._addr === qAddr)) : [];
+  if (addressHits.length === 1) {
+    return { status: 'unique', selectedPlaceId: addressHits[0].placeId, candidates, reason: `"${query}" is an address/street and one result is exactly that; places on it are alternatives.`, stats };
   }
   const sameBase = top.every((p) => p._base.includes(top[0]._base) || top[0]._base.includes(p._base));
   return {

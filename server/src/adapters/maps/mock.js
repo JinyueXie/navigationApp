@@ -25,6 +25,8 @@ const PLACES = [
   { placeId: 'mock-pharmacy', name: 'Kenmount Pharmacy (simulated)', address: 'Kenmount Rd, St. John\'s, NL', lat: 47.5605, lng: -52.7550, types: ['pharmacy'], openingHours: daily('09:00', '21:00') },
   { placeId: 'mock-pharmacy-24h', name: 'Topsail 24h Pharmacy (simulated)', address: 'Topsail Rd, St. John\'s, NL', lat: 47.5450, lng: -52.7480, types: ['pharmacy'], openingHours: ALWAYS },
   { placeId: 'mock-ev-charger', name: 'Kenmount EV Charging (simulated)', address: 'Kenmount Rd, St. John\'s, NL', lat: 47.5598, lng: -52.7600, types: ['electric_vehicle_charging_station'], openingHours: ALWAYS, evConnectors: ['ccs', 'j1772'] },
+  // A street, as real geocoders return for "Elizabeth Ave" (used as a typed starting point).
+  { placeId: 'mock-street-elizabeth', name: 'Elizabeth Avenue', address: 'Elizabeth Ave, St. John\'s, NL', lat: 47.5712, lng: -52.7345, types: ['route'] },
   // --- Place-resolution demo data (simulated). Real providers return messy lists like this. ---
   // Duplicate listing of the same mall (different name/id, same street address) -> merged
   { placeId: 'mock-avalon-mall-listing2', name: 'Avalon Mall Shopping Centre (simulated)', address: '48 Kenmount Road, St. John\'s, NL', lat: 47.5619, lng: -52.7513, types: ['shopping_mall'], openingHours: daily('10:00', '21:00') },

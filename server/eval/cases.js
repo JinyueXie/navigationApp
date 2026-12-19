@@ -168,8 +168,9 @@ export const cases = [
     location: null,
     turns: [{ message: 'From Elizabeth Ave, take me to Avalon Mall' }],
     expected: 'Geocodes the typed start and routes from it; no GPS needed',
-    script: [geo('Elizabeth Ave'), geo('Avalon Mall'), { tool: 'propose_plan', args: { originPlaceId: QUIET, destinationPlaceId: AVALON, stops: [], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'From Elizabeth Ave.' } }],
-    checks: [is('proposed'), destIs(AVALON), (r) => (r.plan?.origin.placeId && r.plan.origin.placeId !== 'current_location' ? null : 'expected the typed start address as origin')],
+    script: [geo('Elizabeth Ave'), geo('Avalon Mall'), { tool: 'propose_plan', args: { originPlaceId: 'mock-street-elizabeth', destinationPlaceId: AVALON, stops: [], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'From Elizabeth Ave.' } }],
+    checks: [is('proposed'), destIs(AVALON), (r) => (r.plan?.origin.placeId && r.plan.origin.placeId !== 'current_location' ? null : 'expected the typed start address as origin'),
+      (r) => (r.plan?.origin.placeId === 'mock-street-elizabeth' ? null : `expected the street itself as the start, got ${r.plan?.origin.placeId ?? 'none'}`)],
   },
   {
     id: 'C15', category: 'Route change', title: 'Add a stop, keep the deadline',

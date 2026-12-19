@@ -4,8 +4,9 @@
 // Needs PostgreSQL: DATABASE_URL from the environment, else from server/.env (e.g. `docker compose up -d db`).
 import { defineConfig, devices } from '@playwright/test';
 
-const API_PORT = 4100;
-const WEB_PORT = 5174;
+// Override with E2E_API_PORT / E2E_WEB_PORT if these ports are busy (e.g. a Playwright UI session is open).
+const API_PORT = Number(process.env.E2E_API_PORT ?? 4100);
+const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 5174);
 
 export default defineConfig({
   testDir: './e2e',
@@ -23,7 +24,9 @@ export default defineConfig({
     geolocation: { latitude: 47.5750, longitude: -52.7300 },
     permissions: ['geolocation'],
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], channel: 'chrome' } }],
+  // Windows: use installed Google Chrome (Smart App Control can block Playwright's unsigned Chromium).
+  // Elsewhere (CI on Linux): Playwright's own Chromium, installed by the workflow.
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], channel: process.platform === 'win32' ? 'chrome' : undefined } }],
   webServer: [
     {
       // Existing environment variables win over server/.env, so these override a developer's local settings.

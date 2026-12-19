@@ -5,6 +5,10 @@ import request from 'supertest';
 
 process.env.NODE_ENV = 'test';
 process.env.MAPS_PROVIDER = 'mock';
+// Hermetic: the default app must have NO model, whatever the developer's .env holds (no network, no cost).
+process.env.OPENAI_API_KEY = '';
+process.env.AI_PROVIDER = 'openai';
+process.env.WEATHER_PROVIDER = 'off';
 
 const { createApp } = await import('../src/app.js');
 const { pool } = await import('../src/db/pool.js');
