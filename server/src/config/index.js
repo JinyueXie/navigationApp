@@ -17,6 +17,10 @@ const schema = z.object({
   AI_PROVIDER: z.enum(['openai', 'e2e-scripted']).default('openai'),
   // Live weather for disruptions (Open-Meteo + Environment Canada, keyless). Default: live, except in tests.
   WEATHER_PROVIDER: z.enum(['live', 'off']).optional(),
+  // Real road closures from 511 NL (free developer key from https://511nl.ca/developers). Empty = not connected.
+  NL511_API_KEY: z.string().optional().default(''),
+  // Fuel prices from Statistics Canada (keyless). "off" disables the provider call (tests).
+  FUEL_PRICE_PROVIDER: z.enum(['statcan', 'off']).optional(),
   // Auth: short-lived access token + rotating refresh token (one session row per device)
   ACCESS_TOKEN_TTL_MIN: z.coerce.number().int().min(1).max(120).default(15),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(30),
@@ -38,6 +42,7 @@ export const config = {
     ? parsed.data.REQUIRE_EMAIL_VERIFICATION === 'true'
     : parsed.data.NODE_ENV === 'production',
   WEATHER_PROVIDER: parsed.data.WEATHER_PROVIDER ?? (parsed.data.NODE_ENV === 'test' ? 'off' : 'live'),
+  FUEL_PRICE_PROVIDER: parsed.data.FUEL_PRICE_PROVIDER ?? (parsed.data.NODE_ENV === 'test' ? 'off' : 'statcan'),
 };
 
 if (config.AUTH_SECRET_KEY && Buffer.from(config.AUTH_SECRET_KEY, 'base64').length !== 32) {
