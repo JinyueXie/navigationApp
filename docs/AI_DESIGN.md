@@ -78,7 +78,8 @@ Each finding has a scripted regression test, so it cannot silently return.
 ## 8. Known weaknesses
 - **LLM non-determinism:** even at temperature 0, wording and tool order vary. Checks are outcome-based, and the real-model eval shows the true pass rate.
 - **Simulated maps:** demo places and straight-line routes (×1.3, 40 km/h); no live traffic. ETAs are labelled as simulated in the UI.
-- **ETA refresh** is linear by remaining distance, with no speed or traffic model and no confidence range (see capability E below).
+- **ETA range** comes from a prototype model fitted on simulated data, not real trip history. It shows the method, not real-world accuracy.
+- **Disruptions**: no real incident feed; the bypass uses two via-points beside the event, which a real road network may not always allow (the route is re-checked by the provider).
 - Prompt-injection defence limits impact but cannot stop the model from *quoting* injected text.
 - In-memory conversations are lost on restart and don't scale across instances.
 - The Google adapter applies `avoidTolls`; other preferences (`avoid_highways`, `fuel_type`) are passed to the model as context but not yet enforced in routing.
@@ -92,7 +93,7 @@ Each finding has a scripted regression test, so it cannot silently return.
 | **J** Security & injection resistance | ✅ Implemented | See SECURITY.md |
 | **D** Memory & personalization | ✅ Partly | Explicit preferences: inspect, edit, delete; applied and shown in the planner; session context separated |
 | **C** Voice agent | Design | Browser STT/TTS or OpenAI Realtime → the same `/api/agent/plan` (same tools and guardrails); push-to-talk only when stationary; spoken confirmation plus an on-screen Confirm button; touch fallback is the existing UI |
-| **E** Predictive ETA | Design | Combine provider `duration` vs `staticDuration` (traffic delta), time-of-day profile from a **reproducible simulated dataset**, and observed progress (actual vs planned speed) → P10–P90 range plus the main uncertainty drivers; labelled "prototype model" |
-| **F** Disruption intelligence | Design | Event feed adapter (simulated closures/weather tagged `simulated`, provider alerts tagged `provider`) → re-route via `compute_route`, show the ETA delta and source, user confirms the switch |
+| **E** Predictive ETA | ✅ Prototype | `etaModel.js`: per-hour P10/P50/P90 of actual÷provider time, fitted on a **reproducible simulated dataset** (seed 42, 5,000 trips; `npm run eta:dataset` exports it). Combined with live traffic (provider duration vs no-traffic duration), observed pace on this trip, time at stops and disruption delay → ETA range, confidence, top uncertainty drivers, deadline risk (on time / at risk / likely late). Shown on plans and live during navigation; labelled "prototype, not production-grade" in the UI |
+| **F** Disruption intelligence | ✅ Implemented | `disruptions.js`: per-user event feed (road closure, congestion, severe weather) with source `simulated` / `user` / `provider` and a verified flag. Live updates detect events on the route **ahead**; the server computes the current route's impact (blocked or +delay) and the best bypass (via-points either side, re-routed by the provider, checked to avoid the event), then recommends with evidence, source and impact. The user chooses Reroute or Keep. No verified incident feed is connected (stated in the UI as "Simulated event (demo data)") |
 | **G** Multimodal scene understanding | Design | Vision model extracts structured fields (sign text, hours, restrictions) with a confidence score → always "please confirm"; never overrides map data or road rules |
 | **H** Retrieval (RAG) | Design | Curated notes (accessibility, entrances) chunked and embedded in Postgres (pgvector); retrieved passages returned inside `<untrusted_data>` with source and date; abstain when no passage or it is stale |

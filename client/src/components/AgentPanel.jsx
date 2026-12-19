@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../lib/api.js';
 import { SourceBadge } from './PlaceSearch.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
+import { EtaRange } from './EtaRange.jsx';
 
 const EXAMPLES = [
   'Take me to the mall and stop for gas',
@@ -45,6 +46,7 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
           stops: [{ ...p.origin, kind: 'origin' }, ...p.waypoints.map((w) => ({ ...w, kind: 'waypoint' })), { ...p.destination, kind: 'destination' }],
           polyline: r.route.polyline,
           route: r.route,
+          arriveBy: p.arriveBy,
         });
         setText('');
       } else if (r.status === 'clarify') {
@@ -125,6 +127,7 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
           </ol>
           <div className="big">{fmtDuration(result.route.durationS)} driving · {fmtDistance(result.route.distanceM)}</div>
           <div>ETA {fmtTime(result.feasibility.eta)}{result.feasibility.dwellS > 0 && <> (incl. {Math.round(result.feasibility.dwellS / 60)} min at stops)</>}</div>
+          <EtaRange range={result.etaRange} compact />
           {result.feasibility.feasible === true && <p className="ok">✓ {result.feasibility.reason}</p>}
           {result.feasibility.feasible === false && (
             <div className="conflict">

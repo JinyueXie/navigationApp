@@ -12,8 +12,7 @@ import { AppError } from '../lib/errors.js';
 import { GeocodeBody, NearbyBody, RouteBody, CreateTripBody, IdParam, PrefParam, PrefBody } from '../lib/schemas.js';
 import * as trips from '../services/tripService.js';
 import { agentRouter } from './agent.js';
-import { navigationUpdate } from '../services/navigation.js';
-import { LatLng } from '../lib/schemas.js';
+import { liveRouter } from './live.js';
 
 export const api = Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -96,17 +95,8 @@ api.post('/routes', mapsLimiter, validate({ body: RouteBody }), wrap(async (req,
   res.json(await trips.planRoute(req.body));
 }));
 
-// ---------- live navigation (stateless; positions are NOT stored) ----------
-api.post('/navigation/update', validate({ body: z.object({
-  position: LatLng,
-  accuracyM: z.number().min(0).max(5000).optional(),
-  polyline: z.string().min(2).max(50_000),
-  routeDurationS: z.number().int().min(0).max(7 * 24 * 3600),
-  remainingDwellS: z.number().int().min(0).max(24 * 3600).default(0),
-  offRouteStreak: z.number().int().min(0).max(100).default(0),
-}) }), (req, res) => {
-  res.json(navigationUpdate(req.body));
-});
+// ---------- live navigation, ETA range, disruptions (positions are NOT stored) ----------
+api.use(liveRouter());
 
 // ---------- trips / history ----------
 api.get('/trips', validate({ query: z.object({

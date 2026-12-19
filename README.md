@@ -19,9 +19,11 @@ Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (ve
 | **I. Evaluation suite**: 23 cases (incl. adversarial and unseen), scripted + real-model runs, metrics, CI regression | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
 | Live navigation: GPS or simulated drive, off-route detection (with jitter guard), reroute, ETA refresh, arrival | — (baseline) | `navigation.js`, `NavigationPanel.jsx` |
 | **D. Preferences**: explicit only; inspect, edit, delete; applied and shown by the planner | **Personalization control** | `Preferences.jsx`, `routes/agent.js` |
+| **F. Disruptions**: closure / congestion ahead detected during navigation, impact vs bypass, recommendation with source (simulated/user/provider), user confirms reroute | **Disruption and uncertainty** | `disruptions.js`, `NavigationPanel.jsx` |
+| **E. ETA range (prototype)**: likely arrival + range + confidence + uncertainty drivers + deadline risk, from a model fitted on a reproducible simulated dataset | **Disruption and uncertainty** | `etaModel.js`, `EtaRange.jsx` |
 | Trip history with delete one / delete all / retention setting | — (baseline) | `History.jsx` |
 
-Six of the seven acceptance scenarios are demonstrated. "Disruption and uncertainty" (F/E) is designed, not built (see `docs/AI_DESIGN.md` §9).
+All seven acceptance scenarios are demonstrated. Capabilities C, G and H are documented designs (see `docs/AI_DESIGN.md` §9).
 
 ## Documents
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): system and AI-orchestration diagrams, trust boundaries, key decisions
@@ -55,11 +57,12 @@ Without an OpenAI key the app runs in manual mode, which is also the AI fallback
 ## Tests and evaluation
 ```bash
 cd server
-npm test               # 79 tests: unit (planning, geo, navigation), orchestrator scenarios, API + real PostgreSQL, eval gate
+npm test               # 90 tests: unit (planning, geo, navigation), orchestrator scenarios, API + real PostgreSQL, eval gate
 npm run eval           # 23 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
 npm run eval:openai    # same cases with the real model (a few cents) -> adds a column to docs/EVAL_RESULTS.md
 npm run ai:smoke       # one real-model run with the full trace (simulated maps)
 npm run maps:check     # checks the configured maps provider (geocode, nearby, route)
+npm run eta:dataset    # exports the simulated ETA dataset (seed 42) and the fitted model table
 ```
 Integration tests need the database and `DATABASE_URL`. GitHub Actions runs everything on every push.
 
@@ -69,7 +72,9 @@ Integration tests need the database and `DATABASE_URL`. GitHub Actions runs ever
 
 ## Mocked / simulated components
 - **Maps (`MAPS_PROVIDER=mock`)**: 7 demo places in St. John's, NL with approximate coordinates. Route time = straight line × 1.3 at 40 km/h. **No live traffic.** One café deliberately contains a prompt-injection string for the security demo.
-- **Simulated drive**: moves along the route about 120 m per second; "Go off route" shifts the position about 450 m.
+- **Simulated drive**: moves along the route about 120 m per second; "Go off route" shifts the position about 450 m; "Slow traffic" reports 30% slower progress; "Road closure / Congestion ahead" places a **simulated** event 700 m ahead.
+- **ETA range model**: fitted on a simulated dataset (seed 42, 5,000 trips), labelled as a prototype in the UI.
+- **Disruption feed**: simulated and user-reported events only; no verified incident feed.
 - **Dev login**: passwordless, disabled in production.
 - Not claimed: live traffic, predictive accuracy, safety certification or production readiness.
 

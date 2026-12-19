@@ -35,6 +35,7 @@ export const RouteBody = z.object({
   departAt: z.string().datetime({ offset: true }).optional(),
   arriveBy: z.string().datetime({ offset: true }).optional(),
   avoidTolls: z.boolean().default(false),
+  utcOffsetMin: z.number().int().min(-840).max(840).default(0),
 });
 
 export const CreateTripBody = RouteBody.extend({

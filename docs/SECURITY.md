@@ -11,6 +11,7 @@
 | Explicit preferences (avoid tolls, fuel type…) | Personalization | `preferences` | Until the user deletes them. Only allow-listed keys (DB `CHECK`); `source` can only be `explicit`, so nothing is inferred |
 | AI run metadata (model, prompt version, tokens, cost, latency, status) + **redacted** request and tool arguments | Observability, evaluation | `agent_runs`, `tool_calls` | 30 days |
 | Live GPS positions during navigation | Off-route detection, ETA | **Not stored.** Processed in memory per request by `/api/navigation/update` | None |
+| Disruption events (simulated or user-reported: type, point, time) | Reroute recommendations | In memory, per user; never shared between users | 1 hour |
 | Current location sent to the AI planner | Routing from "current_location" | In-memory conversation only; **never sent to the model** (the model sees only the placeholder `current_location`) | Conversation expires after 30 min |
 
 **Data minimization choices:** no GPS trail, no background location, no analytics, no third-party trackers, request bodies are never logged.

@@ -1,20 +1,25 @@
 import { query, withTx } from '../db/pool.js';
 import { maps } from '../adapters/maps/index.js';
 import { checkFeasibility } from './planning.js';
+import { predictRange } from './etaModel.js';
 import { notFound } from '../lib/errors.js';
 
 // The server decides provenance; a client cannot label its own coordinates as "verified".
 const sourceOf = (p) => (!p.placeId ? 'user' : maps.name === 'mock' ? 'simulated' : 'provider');
 
 /** Compute a route through the provider and attach the deterministic feasibility check. */
-export async function planRoute({ origin, destination, waypoints = [], departAt, arriveBy, avoidTolls }) {
+export async function planRoute({ origin, destination, waypoints = [], departAt, arriveBy, avoidTolls, utcOffsetMin = 0 }) {
   const route = await maps.computeRoute({ origin, destination, waypoints, departAt, avoidTolls });
   const feasibility = checkFeasibility({
     driveS: route.durationS,
     dwellMinutes: waypoints.map((w) => w.dwellMin ?? 0),
     departAt, arriveBy,
   });
-  return { route, feasibility };
+  const etaRange = predictRange({
+    remainingDriveS: route.durationS, dwellS: feasibility.dwellS, staticDurationS: route.staticDurationS, routeDurationS: route.durationS,
+    trafficAware: route.trafficAware, now: departAt ? new Date(departAt) : new Date(), utcOffsetMin, arriveBy,
+  });
+  return { route, feasibility, etaRange };
 }
 
 export async function createTrip(user, body, { author = 'user', reason = 'Initial plan' } = {}) {

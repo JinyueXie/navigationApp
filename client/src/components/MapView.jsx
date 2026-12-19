@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { MapContainer, TileLayer, Polyline, CircleMarker, Tooltip, useMap } from 'react-leaflet';
+import { MapContainer, TileLayer, Polyline, CircleMarker, Circle, Tooltip, useMap } from 'react-leaflet';
 import { decodePolyline } from '../lib/polyline.js';
 
 const DEFAULT_CENTER = [47.5615, -52.7126]; // St. John's, NL — used only when no location is available
@@ -18,7 +18,7 @@ function FitBounds({ points, follow, me }) {
 
 const COLORS = { origin: '#1d7a46', waypoint: '#c47f00', destination: '#b3261e', me: '#1a57d6' };
 
-export function MapView({ stops = [], polyline, me, follow = false }) {
+export function MapView({ stops = [], polyline, me, follow = false, hazards = [] }) {
   const line = polyline ? decodePolyline(polyline) : [];
   const stopPts = stops.map((s) => [s.lat, s.lng]);
   const fitPts = line.length ? line : me ? [[me.lat, me.lng], ...stopPts] : stopPts;
@@ -33,6 +33,11 @@ export function MapView({ stops = [], polyline, me, follow = false }) {
                       pathOptions={{ color: '#fff', weight: 2, fillColor: COLORS[s.kind], fillOpacity: 1 }}>
           <Tooltip>{i === 0 ? 'Start' : s.kind === 'destination' ? 'Destination' : `Stop ${i}`}: {s.label}</Tooltip>
         </CircleMarker>
+      ))}
+      {hazards.map((h) => (
+        <Circle key={h.id} center={[h.location.lat, h.location.lng]} radius={Math.max(80, h.radiusM)} pathOptions={{ color: '#b3261e', weight: 2, fillColor: '#b3261e', fillOpacity: 0.25, dashArray: '4 4' }}>
+          <Tooltip permanent direction="top">{h.title} ({h.source})</Tooltip>
+        </Circle>
       ))}
       {me && (
         <CircleMarker center={[me.lat, me.lng]} radius={7} pathOptions={{ color: '#fff', weight: 3, fillColor: COLORS.me, fillOpacity: 1 }}>

@@ -2,7 +2,7 @@
   "mode": "scripted",
   "model": "scripted-v1",
   "promptVersion": "planner-v1.3",
-  "ranAt": "2026-12-19T02:57:25.058Z",
+  "ranAt": "2026-12-19T03:07:40.842Z",
   "results": [
     {
       "id": "C01",
@@ -22,7 +22,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 3,
       "usage": {
         "input": 200,
         "output": 40
@@ -51,7 +51,7 @@
       "calls": 5,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 3,
       "usage": {
         "input": 500,
         "output": 100
@@ -175,7 +175,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 400,
         "output": 80
@@ -206,7 +206,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3,
+      "latencyMs": 1,
       "usage": {
         "input": 400,
         "output": 80
@@ -357,7 +357,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -386,7 +386,7 @@
       "calls": 0,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 0,
         "output": 0
@@ -506,7 +506,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -596,7 +596,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 152,
+      "latencyMs": 150,
       "usage": {
         "input": 400,
         "output": 80
@@ -687,7 +687,7 @@
       "calls": 0,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 100,
         "output": 20
@@ -708,7 +708,7 @@
     "clarificationQualityPct": 100,
     "unexpectedFallbackPct": 0,
     "latencyAvgMs": 27,
-    "latencyP95Ms": 152,
+    "latencyP95Ms": 150,
     "tokensIn": 7600,
     "tokensOut": 1520,
     "costUsd": 0,

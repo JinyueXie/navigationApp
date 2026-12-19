@@ -167,3 +167,30 @@ describe('AI planner endpoints (scripted model, real DB)', () => {
     expect(runRow.request_redacted).not.toContain('a@b.com');
   });
 });
+
+describe('live endpoints: ETA range and disruptions', () => {
+  test('navigation update returns an ETA range and the disruption ahead; evaluate recommends a reroute', async () => {
+    const { encodePolyline } = await import('../src/lib/geo.js');
+    const polyline = encodePolyline([{ lat: 47.575, lng: -52.73 }, { lat: 47.5617, lng: -52.751 }]);
+    const pos = { lat: 47.575, lng: -52.73 };
+    const sim = await request(app).post('/api/disruptions/simulate').set(auth()).send({ type: 'road_closure', position: pos, polyline, aheadM: 800 });
+    expect(sim.status).toBe(201);
+    const u = await request(app).post('/api/navigation/update').set(auth()).send({ position: pos, polyline, routeDurationS: 300, utcOffsetMin: -210 });
+    expect(u.body.etaRange).toMatchObject({ confidence: expect.any(String) });
+    expect(new Date(u.body.etaRange.earliest) <= new Date(u.body.etaRange.latest)).toBe(true);
+    expect(u.body.disruptionsAhead).toEqual([expect.objectContaining({ id: sim.body.event.id, source: 'simulated', blocking: true })]);
+    const ev = await request(app).post(`/api/disruptions/${sim.body.event.id}/evaluate`).set(auth())
+      .send({ position: pos, destination: { label: 'Avalon Mall', lat: 47.5617, lng: -52.751 }, polyline, routeDurationS: 300, remainingDriveS: 300 });
+    expect(ev.status).toBe(200);
+    expect(ev.body).toMatchObject({ reroute: true, evidence: { source: 'simulated' } });
+    expect(ev.body.alternative.etaRange.model).toMatch(/Prototype/);
+    // other users never see this user's events
+    const other = await request(app).get('/api/disruptions').set(auth(otherToken));
+    expect(other.body.events).toEqual([]);
+  });
+
+  test('manual route preview includes an ETA range', async () => {
+    const r = await request(app).post('/api/routes').set(auth()).send({ origin, destination: avalon, utcOffsetMin: -210 });
+    expect(r.body.etaRange.model).toMatch(/Prototype/);
+  });
+});

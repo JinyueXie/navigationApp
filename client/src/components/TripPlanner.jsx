@@ -4,6 +4,7 @@ import { PlaceSearch, SourceBadge } from './PlaceSearch.jsx';
 import { MapView } from './MapView.jsx';
 import { AgentPanel } from './AgentPanel.jsx';
 import { NavigationPanel } from './NavigationPanel.jsx';
+import { EtaRange } from './EtaRange.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
 
 // Manual (non-AI) trip planner. This is also the fallback UI when the AI is unavailable.
@@ -39,10 +40,11 @@ export function TripPlanner({ geo, simulated }) {
   const strip = ({ source, kind, ...p }) => p; // server decides provenance
 
   // The route that "Start navigation" will follow: the manual plan, or else the AI-proposed one.
-  const activeRoute = plan ? { stops, route: plan.route } : aiPreview?.route ? { stops: aiPreview.stops, route: aiPreview.route } : null;
+  const activeRoute = plan ? { stops, route: plan.route, arriveBy: arriveBy ? todayAt(arriveBy) : null } : aiPreview?.route ? { stops: aiPreview.stops, route: aiPreview.route, arriveBy: aiPreview.arriveBy ?? null } : null;
   const body = () => ({
     origin: strip(origin), destination: strip(destination), waypoints: waypoints.map(strip),
     ...(arriveBy ? { arriveBy: todayAt(arriveBy) } : {}),
+    utcOffsetMin: -new Date().getTimezoneOffset(),
   });
 
   async function computeRoute() {
@@ -141,6 +143,7 @@ export function TripPlanner({ geo, simulated }) {
             <div className="big">{fmtDuration(plan.route.durationS)} · {fmtDistance(plan.route.distanceM)}</div>
             <div>ETA {fmtTime(plan.feasibility.eta)}
               {plan.feasibility.dwellS > 0 && <> (incl. {Math.round(plan.feasibility.dwellS / 60)} min at stops)</>}</div>
+            <EtaRange range={plan.etaRange} />
             {plan.feasibility.feasible === true && <p className="ok">✓ {plan.feasibility.reason}</p>}
             {plan.feasibility.feasible === false && <p className="error">✗ {plan.feasibility.reason}</p>}
             <p className="hint">
@@ -154,7 +157,7 @@ export function TripPlanner({ geo, simulated }) {
         )}
         {simulated && <p className="sim-banner">Maps provider is in SIMULATED mode — places and times are demo data.</p>}
       </aside>
-      <MapView stops={navigating ? navigating.stops : aiPreview && !plan ? aiPreview.stops : stops} polyline={navView?.polyline ?? (plan ? plan.route.polyline : aiPreview?.polyline)} me={navView?.me ?? geo.position} follow={Boolean(navView)} />
+      <MapView stops={navigating ? navigating.stops : aiPreview && !plan ? aiPreview.stops : stops} polyline={navView?.polyline ?? (plan ? plan.route.polyline : aiPreview?.polyline)} me={navView?.me ?? geo.position} follow={Boolean(navView)} hazards={navView?.hazards ?? []} />
     </div>
   );
 }

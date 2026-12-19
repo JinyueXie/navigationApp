@@ -13,7 +13,8 @@
     "ai:smoke": "node --env-file=.env scripts/ai-smoke.mjs",
     "eval": "node --env-file-if-exists=.env eval/run.mjs",
     "eval:openai": "node --env-file=.env eval/run.mjs --openai",
-    "maps:check": "node --env-file=.env scripts/maps-check.mjs"
+    "maps:check": "node --env-file=.env scripts/maps-check.mjs",
+    "eta:dataset": "node scripts/eta-dataset.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",

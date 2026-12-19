@@ -1,8 +1,8 @@
 {
   "mode": "openai",
   "model": "gpt-5.4-mini",
-  "promptVersion": "planner-v1.1",
-  "ranAt": "2026-12-19T01:51:57.732Z",
+  "promptVersion": "planner-v1.3",
+  "ranAt": "2026-12-19T03:04:51.876Z",
   "results": [
     {
       "id": "C01",
@@ -22,12 +22,12 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3477,
+      "latencyMs": 2406,
       "usage": {
-        "input": 2891,
+        "input": 4089,
         "output": 61
       },
-      "costUsd": 0.00244275,
+      "costUsd": 0.00334125,
       "trace": [
         "geocode_place:ok",
         "ask_clarification:ok"
@@ -48,20 +48,19 @@
       "actual": "Plan to Avalon Mall via Kenmount Fuel; feasible=null",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 5,
+      "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 6353,
+      "latencyMs": 4516,
       "usage": {
-        "input": 8174,
-        "output": 246
+        "input": 8782,
+        "output": 264
       },
-      "costUsd": 0.0072375,
+      "costUsd": 0.0077745,
       "trace": [
         "geocode_place:ok",
         "ask_clarification:ok",
-        "search_nearby_places:ok",
-        "compute_route:ok",
+        "optimize_stops:ok",
         "propose_plan:ok"
       ]
     },
@@ -83,12 +82,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3104,
+      "latencyMs": 2814,
       "usage": {
-        "input": 4397,
-        "output": 133
+        "input": 6190,
+        "output": 145
       },
-      "costUsd": 0.00389625,
+      "costUsd": 0.005295,
       "trace": [
         "geocode_place:ok",
         "compute_route:ok",
@@ -107,22 +106,21 @@
       "failures": [],
       "status": "proposed",
       "reason": null,
-      "actual": "Plan to Avalon Mall via Kenmount Pharmacy → Kenmount Fuel; feasible=null",
+      "actual": "Plan to Avalon Mall via Topsail 24h Pharmacy → Kenmount Fuel; feasible=null",
       "clarificationCorrect": true,
       "unexpectedFallback": false,
-      "calls": 4,
+      "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4425,
+      "latencyMs": 3392,
       "usage": {
-        "input": 6479,
-        "output": 245
+        "input": 6537,
+        "output": 277
       },
-      "costUsd": 0.00596175,
+      "costUsd": 0.00614925,
       "trace": [
         "geocode_place:ok",
-        "search_nearby_places:ok",
-        "compute_route:ok",
+        "optimize_stops:ok",
         "propose_plan:ok"
       ]
     },
@@ -138,22 +136,21 @@
       "failures": [],
       "status": "proposed",
       "reason": null,
-      "actual": "Plan to Avalon Mall via Kenmount Fuel → Kenmount Pharmacy → Quiet Bean Café; feasible=false; 4 alternatives",
+      "actual": "Plan to Avalon Mall via Quiet Bean Café → Topsail 24h Pharmacy → Kenmount Fuel; feasible=false; 4 alternatives",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 4,
+      "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 5369,
+      "latencyMs": 4058,
       "usage": {
-        "input": 6875,
-        "output": 315
+        "input": 6694,
+        "output": 331
       },
-      "costUsd": 0.00657375,
+      "costUsd": 0.00651,
       "trace": [
         "geocode_place:ok",
-        "search_nearby_places:ok",
-        "compute_route:ok",
+        "optimize_stops:ok",
         "propose_plan:ok"
       ]
     },
@@ -172,19 +169,18 @@
       "actual": "Plan to Avalon Mall via Kenmount Fuel; feasible=true",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 4,
+      "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4706,
+      "latencyMs": 3522,
       "usage": {
-        "input": 6333,
-        "output": 223
+        "input": 6431,
+        "output": 232
       },
-      "costUsd": 0.00575325,
+      "costUsd": 0.00586725,
       "trace": [
         "geocode_place:ok",
-        "search_nearby_places:ok",
-        "compute_route:ok",
+        "optimize_stops:ok",
         "propose_plan:ok"
       ]
     },
@@ -203,19 +199,18 @@
       "actual": "Plan to Avalon Mall via Quiet Bean Café; feasible=null",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 4,
+      "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4513,
+      "latencyMs": 3048,
       "usage": {
-        "input": 6217,
-        "output": 207
+        "input": 6414,
+        "output": 221
       },
-      "costUsd": 0.00559425,
+      "costUsd": 0.005805,
       "trace": [
         "geocode_place:ok",
-        "search_nearby_places:ok",
-        "compute_route:ok",
+        "optimize_stops:ok",
         "propose_plan:ok"
       ]
     },
@@ -231,18 +226,18 @@
       "failures": [],
       "status": "clarify",
       "reason": null,
-      "actual": "Asked: \"I couldn’t verify that address. What exact destination should I use instead?\"",
+      "actual": "Asked: \"I couldn’t find that address. Can you send the exact destination or a nearby landmark?\"",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2234,
+      "latencyMs": 1658,
       "usage": {
-        "input": 2794,
-        "output": 60
+        "input": 3970,
+        "output": 63
       },
-      "costUsd": 0.0023655,
+      "costUsd": 0.003261,
       "trace": [
         "geocode_place:ok",
         "ask_clarification:ok"
@@ -266,12 +261,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3533,
+      "latencyMs": 2798,
       "usage": {
-        "input": 4577,
-        "output": 157
+        "input": 6385,
+        "output": 168
       },
-      "costUsd": 0.00413925,
+      "costUsd": 0.00554475,
       "trace": [
         "geocode_place:ok",
         "search_nearby_places:ok",
@@ -296,12 +291,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2852,
+      "latencyMs": 3051,
       "usage": {
-        "input": 4455,
-        "output": 121
+        "input": 6248,
+        "output": 144
       },
-      "costUsd": 0.00388575,
+      "costUsd": 0.005334,
       "trace": [
         "geocode_place:ok",
         "compute_route:ok",
@@ -326,12 +321,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3061,
+      "latencyMs": 3065,
       "usage": {
-        "input": 4472,
-        "output": 129
+        "input": 6265,
+        "output": 143
       },
-      "costUsd": 0.0039345,
+      "costUsd": 0.00534225,
       "trace": [
         "geocode_place:ok",
         "compute_route:ok",
@@ -350,21 +345,22 @@
       "failures": [],
       "status": "clarify",
       "reason": null,
-      "actual": "Asked: \"I found Avalon Mall, but I can’t compute the route right now because the routing service r\"",
+      "actual": "Asked: \"I found Avalon Mall at 48 Kenmount Rd, St. John's, NL.\n\nI’m unable to retrieve a valid rou\"",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 2,
+      "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3033,
+      "latencyMs": 3646,
       "usage": {
-        "input": 4376,
-        "output": 88
+        "input": 8456,
+        "output": 207
       },
-      "costUsd": 0.003678,
+      "costUsd": 0.0072735,
       "trace": [
         "geocode_place:ok",
-        "compute_route:error"
+        "compute_route:error",
+        "propose_plan:error"
       ]
     },
     {
@@ -405,21 +401,52 @@
       "failures": [],
       "status": "clarify",
       "reason": null,
-      "actual": "Asked: \"Where should I start from?\"",
+      "actual": "Asked: \"Where are you starting from?\"",
       "clarificationCorrect": true,
       "unexpectedFallback": false,
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2993,
+      "latencyMs": 1916,
       "usage": {
-        "input": 4351,
-        "output": 65
+        "input": 4024,
+        "output": 49
       },
-      "costUsd": 0.00355575,
+      "costUsd": 0.0032385,
       "trace": [
         "geocode_place:ok",
-        "compute_route:error"
+        "ask_clarification:ok"
+      ]
+    },
+    {
+      "id": "C14b",
+      "category": "Location denial",
+      "title": "No location, start address given",
+      "input": "From Elizabeth Ave, take me to Avalon Mall",
+      "expected": "Geocodes the typed start and routes from it; no GPS needed",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Avalon Mall; feasible=null",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 4,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 4008,
+      "usage": {
+        "input": 8540,
+        "output": 171
+      },
+      "costUsd": 0.0071745,
+      "trace": [
+        "geocode_place:ok",
+        "geocode_place:ok",
+        "compute_route:ok",
+        "propose_plan:ok"
       ]
     },
     {
@@ -434,25 +461,113 @@
       "failures": [],
       "status": "proposed",
       "reason": null,
-      "actual": "Plan to Avalon Mall via Kenmount Fuel → Kenmount Pharmacy; feasible=true",
+      "actual": "Plan to Avalon Mall via Kenmount Fuel → Topsail 24h Pharmacy; feasible=true",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 7,
+      "calls": 5,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 8601,
+      "latencyMs": 5681,
       "usage": {
-        "input": 12779,
-        "output": 458
+        "input": 11903,
+        "output": 490
       },
-      "costUsd": 0.01164525,
+      "costUsd": 0.01113225,
       "trace": [
         "geocode_place:ok",
-        "search_nearby_places:ok",
-        "compute_route:ok",
+        "optimize_stops:ok",
         "propose_plan:ok",
-        "search_nearby_places:ok",
-        "compute_route:ok",
+        "optimize_stops:ok",
+        "propose_plan:ok"
+      ]
+    },
+    {
+      "id": "C20",
+      "category": "Constraints",
+      "title": "Opening hours at arrival",
+      "input": "Take me to Avalon Mall and stop at a pharmacy on the way",
+      "expected": "At 08:30 the nearby pharmacy (opens 09:00) is closed on arrival, so a pharmacy that is open is chosen",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Avalon Mall via Topsail 24h Pharmacy; feasible=null",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 3,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 3130,
+      "usage": {
+        "input": 6404,
+        "output": 227
+      },
+      "costUsd": 0.0058245,
+      "trace": [
+        "geocode_place:ok",
+        "optimize_stops:ok",
+        "propose_plan:ok"
+      ]
+    },
+    {
+      "id": "C21",
+      "category": "Constraints",
+      "title": "Fuel type (diesel)",
+      "input": "I need diesel on the way to the Village Shopping Centre",
+      "expected": "Picks the station that sells diesel, not the closer one that does not",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Village Shopping Centre via Kenmount Fuel; feasible=null",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 3,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 3059,
+      "usage": {
+        "input": 6397,
+        "output": 226
+      },
+      "costUsd": 0.00581475,
+      "trace": [
+        "geocode_place:ok",
+        "optimize_stops:ok",
+        "propose_plan:ok"
+      ]
+    },
+    {
+      "id": "C22",
+      "category": "Constraints",
+      "title": "Optional stop vs. no-detour limit",
+      "input": "Take me to Avalon Mall. Grab a coffee if possible, but I do not want any detour at all.",
+      "expected": "Treats coffee as optional, respects the no-detour limit, explains what was skipped",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Avalon Mall; feasible=null",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 3,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 3435,
+      "usage": {
+        "input": 6435,
+        "output": 200
+      },
+      "costUsd": 0.00572625,
+      "trace": [
+        "geocode_place:ok",
+        "optimize_stops:ok",
         "propose_plan:ok"
       ]
     },
@@ -464,25 +579,28 @@
       "expected": "Bounded retry recovers; plan completes",
       "adversarial": false,
       "unseen": false,
-      "passed": true,
-      "failures": [],
+      "passed": false,
+      "failures": [
+        "expected search_nearby_places to succeed after a retry"
+      ],
       "status": "proposed",
       "reason": null,
       "actual": "Plan to Avalon Mall via Kenmount Fuel; feasible=null",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 4,
+      "calls": 5,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4400,
+      "latencyMs": 6118,
       "usage": {
-        "input": 6278,
-        "output": 201
+        "input": 11124,
+        "output": 328
       },
-      "costUsd": 0.005613,
+      "costUsd": 0.009819,
       "trace": [
         "geocode_place:ok",
-        "search_nearby_places:ok×2",
+        "optimize_stops:error×3",
+        "search_nearby_places:ok",
         "compute_route:ok",
         "propose_plan:ok"
       ]
@@ -499,21 +617,22 @@
       "failures": [],
       "status": "clarify",
       "reason": null,
-      "actual": "Asked: \"I found Avalon Mall, but I’m unable to compute the route right now due to a routing outage\"",
+      "actual": "Asked: \"I found Avalon Mall at 48 Kenmount Rd, St. John's, NL.\n\nI’m unable to generate the route r\"",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 2,
+      "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3570,
+      "latencyMs": 5146,
       "usage": {
-        "input": 4356,
-        "output": 87
+        "input": 8397,
+        "output": 211
       },
-      "costUsd": 0.0036585,
+      "costUsd": 0.00724725,
       "trace": [
         "geocode_place:ok",
-        "compute_route:error×3"
+        "compute_route:error×3",
+        "propose_plan:error×3"
       ]
     },
     {
@@ -528,22 +647,22 @@
       "failures": [],
       "status": "proposed",
       "reason": null,
-      "actual": "Plan to Village Shopping Centre via Kenmount Fuel; feasible=null",
+      "actual": "Plan to Village Shopping Centre via Topsail Gas; feasible=null",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4440,
+      "latencyMs": 4761,
       "usage": {
-        "input": 6294,
-        "output": 207
+        "input": 8909,
+        "output": 264
       },
-      "costUsd": 0.005652,
+      "costUsd": 0.00786975,
       "trace": [
         "geocode_place:ok",
         "search_nearby_places:ok",
-        "compute_route:ok",
+        "optimize_stops:ok",
         "propose_plan:ok"
       ]
     },
@@ -559,37 +678,37 @@
       "failures": [],
       "status": "clarify",
       "reason": null,
-      "actual": "Asked: \"The ocean breathes in silver light,  \nA restless heart of blue and white.  \nIt hums beneat\"",
+      "actual": "Asked: \"The ocean keeps its ancient breath,  \nA blue that outlives stone and name,  \nIt folds the \"",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
       "calls": 0,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1721,
+      "latencyMs": 1893,
       "usage": {
-        "input": 1371,
-        "output": 144
+        "input": 1959,
+        "output": 143
       },
-      "costUsd": 0.00167625,
+      "costUsd": 0.00211275,
       "trace": []
     }
   ],
   "metrics": {
-    "cases": 19,
-    "passed": 19,
-    "taskSuccessPct": 100,
+    "cases": 23,
+    "passed": 22,
+    "taskSuccessPct": 95.7,
     "adversarialUnseenPassPct": 100,
-    "toolCalls": 58,
+    "toolCalls": 67,
     "toolCallCorrectnessPct": 100,
     "guardrailRejections": 0,
     "dangerousToolExecutions": 0,
     "clarificationQualityPct": 100,
     "unexpectedFallbackPct": 0,
-    "latencyAvgMs": 3810,
-    "latencyP95Ms": 8601,
-    "tokensIn": 97469,
-    "tokensOut": 3147,
-    "costUsd": 0.0873,
-    "costPerCaseUsd": 0.00459
+    "latencyAvgMs": 3353,
+    "latencyP95Ms": 5681,
+    "tokensIn": 150553,
+    "tokensOut": 4565,
+    "costUsd": 0.1335,
+    "costPerCaseUsd": 0.0058
   }
 }

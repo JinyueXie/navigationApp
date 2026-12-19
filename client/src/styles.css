@@ -99,3 +99,14 @@ header .status { margin-left: auto; color: #666; font-size: 13px; }
 .checks tr.unknown td:first-child { color: #888; font-weight: 700; }
 .badge-must { background: #fde7e5; color: #8c1d18; }
 .badge-prefer { background: #eef0f3; color: #444; }
+
+/* ETA range + disruptions */
+.eta-range { margin: 6px 0; font-size: 13px; }
+.eta-range .drivers { margin: 4px 0; padding-left: 18px; }
+.eta-range .warn { color: #8a5a00; font-weight: 600; }
+.model-label { font-size: 11px; font-style: italic; }
+.disruption { margin: 8px 0; padding: 10px; border-radius: 8px; background: #fff4e5; border: 1px solid #f0b35a; }
+.disruption .row { margin-top: 8px; }
+.disruption .primary { width: auto; margin-top: 0; }
+.sim-controls { font-size: 13px; }
+.sim-controls button { padding: 4px 8px; }

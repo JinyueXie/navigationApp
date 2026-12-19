@@ -16,6 +16,7 @@ import { redactText, redactValue } from '../lib/redact.js';
 import { isoToLocalLabel } from '../lib/time.js';
 import { checkFeasibility } from '../services/planning.js';
 import { constraintReport } from '../services/constraints.js';
+import { predictRange } from '../services/etaModel.js';
 
 export const LIMITS = {
   maxSteps: 10,         // model turns per user message (a typical plan needs 4)
@@ -225,6 +226,10 @@ async function finalizePlan(out, ctx, convo) {
     departMs: ctx.now().getTime(), utcOffsetMin: ctx.utcOffsetMin,
     requests: matches ? opt.requests : [], dropped: matches ? opt.dropped : [],
   });
+  plan.etaRange = predictRange({
+    remainingDriveS: route.durationS, dwellS: feasibility.dwellS, staticDurationS: route.staticDurationS, routeDurationS: route.durationS,
+    trafficAware: route.trafficAware, now: ctx.now(), utcOffsetMin: ctx.utcOffsetMin, arriveBy: computed.arriveBy,
+  });
   plan.explanation = matches ? [...opt.explanation] : [];
   if (!matches && directRoute) plan.explanation.push(`The stops add ${Math.max(0, Math.round((route.durationS - directRoute.durationS) / 60))} min of driving compared with going straight to ${dest.name}.`);
   if (matches && opt.rejected.length) plan.rejected = opt.rejected.slice(0, 6);
@@ -267,6 +272,7 @@ function proposedResult(plan) {
     route: plan.route,
     feasibility: plan.feasibility,
     alternatives: plan.alternatives,
+    etaRange: plan.etaRange ?? null,
     constraints: plan.constraints ?? [],
     explanation: plan.explanation ?? [],
     rejected: plan.rejected ?? [],
