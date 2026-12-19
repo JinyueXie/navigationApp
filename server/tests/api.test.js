@@ -145,7 +145,7 @@ describe('AI planner endpoints (scripted model, real DB)', () => {
 
     const model = createScriptedAdapter([
       { tools: [{ tool: 'geocode_place', args: { query: 'Avalon Mall' } }, { tool: 'search_nearby_places', args: { nearPlaceId: 'current_location', searches: [{ category: 'gas_station', requireAccessibleParking: false }] } }] },
-      { tool: 'propose_plan', args: { destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }], arriveByLocalTime: null, objective: 'fastest', summary: 'Gas then mall.' } },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Gas then mall.' } },
     ]);
     const ai = express().use(express.json()).use(requireAuth).use('/agent', agentRouter({ model })).use(errorHandler);
 

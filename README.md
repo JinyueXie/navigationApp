@@ -1,83 +1,94 @@
-# Hariat Navigator — Agentic Real-Time Navigation Platform
+# Hariat Navigator — Agentic, multi-stop navigation web app
 
 Take-home assessment for Hariat Technologies (Associate AI Engineer).
-Stack: **React + Leaflet** · **Node.js + Express** · **PostgreSQL 16** · **OpenAI API** · **Google Maps Platform** (or a clearly labelled simulated provider).
+**Stack:** React + Leaflet · Node.js + Express · PostgreSQL 16 · OpenAI function calling · Google Maps Platform adapter (or a clearly labelled **simulated** provider).
 
-> Status: Day 2 — AI trip-planning agent (capability A) added on top of the Day 1 foundation.
+Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (verified options), finds a fuel stop, computes the route and deadline on the server, and proposes a plan. Nothing is saved until you press **Confirm**. Then you can navigate (real GPS or a simulated drive); going off route triggers a recalculation and the ETA refreshes.
+
+## Summary of what is implemented
+
+| Feature | Acceptance scenario | Where |
+|---|---|---|
+| Location permission, denial fallback to typed address | — (baseline) | `client/src/hooks/useGeolocation.js` |
+| Verified place search; ambiguity → user chooses | **Ambiguous request** | `tools.js` `geocode_place`, `ask_clarification` |
+| Multi-stop route, distance, ETA, map | — (baseline) | `routes/index.js`, `MapView.jsx` |
+| **A. AI trip-planning agent**: strict schemas, tool allow-list, zod validation, bounded retries, failed-tool recovery, confirm-before-save | **Ambiguous request**, **Mid-trip change** | `server/src/ai/` |
+| **B. Constraints & optimization**: must/prefer, deadline, max detour, opening hours, fuel type, accessible parking, stop-order optimization, objectives, "Why this route" checklist | **Constraint conflict** | `constraints.js`, `tools.js` `optimize_stops` |
+| **J. Security**: untrusted-data tagging, no dangerous tools, output validation, least-privilege DB, rate limits | **Untrusted place content** | `tools.js`, `docs/SECURITY.md` |
+| AI timeout / error / provider outage → manual fallback, input kept | **Provider/model outage** | `orchestrator.js`, `AgentPanel.jsx` |
+| **I. Evaluation suite**: 23 cases (incl. adversarial and unseen), scripted + real-model runs, metrics, CI regression | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
+| Live navigation: GPS or simulated drive, off-route detection (with jitter guard), reroute, ETA refresh, arrival | — (baseline) | `navigation.js`, `NavigationPanel.jsx` |
+| **D. Preferences**: explicit only; inspect, edit, delete; applied and shown by the planner | **Personalization control** | `Preferences.jsx`, `routes/agent.js` |
+| Trip history with delete one / delete all / retention setting | — (baseline) | `History.jsx` |
+
+Six of the seven acceptance scenarios are demonstrated. "Disruption and uncertainty" (F/E) is designed, not built (see `docs/AI_DESIGN.md` §9).
+
+## Documents
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): system and AI-orchestration diagrams, trust boundaries, key decisions
+- [docs/AI_DESIGN.md](docs/AI_DESIGN.md): model, prompts, schemas, tools, parameters, latency and cost, weaknesses, designed capabilities
+- [docs/SECURITY.md](docs/SECURITY.md): data collected, retention, secrets, prompt-injection controls, deletion
+- [docs/EVAL_RESULTS.md](docs/EVAL_RESULTS.md): test cases with expected vs actual results, pass/fail, metrics
+- [docs/DATABASE.md](docs/DATABASE.md): schema (ER diagram), privacy and least-privilege design
+- [docs/API.md](docs/API.md): REST endpoints with request and response examples
 
 ## Quick start
-
-Prerequisites: Node 20+, Docker.
+Prerequisites: Node 22+, Docker.
 
 ```bash
 # 1. Secrets (never committed)
 cp .env.example .env                 # set DB_OWNER_PASSWORD and APP_DB_PASSWORD
-cp server/.env.example server/.env   # put the same APP_DB_PASSWORD in DATABASE_URL
+cp server/.env.example server/.env   # same APP_DB_PASSWORD in DATABASE_URL; add OPENAI_API_KEY + OPENAI_MODEL
 
-# 2. Database (schema + least-privilege role + demo seed are applied automatically on first start)
+# 2. Database: schema, least-privilege role and demo seed are applied on first start
 docker compose up -d db
 
-# 3. API
-cd server && npm install && npm run dev      # http://localhost:4000/api/health
+# 3. API  -> http://localhost:4000/api/health
+cd server && npm install && npm run dev
 
-# 4. Web app (new terminal)
-cd client && npm install && npm run dev      # http://localhost:5173
+# 4. Web app (new terminal) -> http://localhost:5173
+cd client && npm install && npm run dev
 ```
+Sign in with any email (dev login). Docker's database is mapped to port **5433** so it doesn't clash with a locally installed PostgreSQL. Reset the database with `docker compose down -v && docker compose up -d db`.
 
-Sign in with any email (dev login).
-If you already have PostgreSQL installed locally on port 5432, this project maps Docker's database to port 5433 to avoid a conflict. To reset the database: `docker compose down -v && docker compose up -d db`.
+Without an OpenAI key the app runs in manual mode, which is also the AI fallback. For **real places and traffic-aware routes** set `MAPS_PROVIDER=google` and `GOOGLE_MAPS_API_KEY` (enable Places API (New) + Routes API), then check it with `npm run maps:check`. With `MAPS_PROVIDER=mock`, every place and route is **simulated** and labelled that way in the UI.
 
-### Using real Google Maps data
-In `server/.env` set `MAPS_PROVIDER=google` and `GOOGLE_MAPS_API_KEY=…`, with **Places API (New)** and **Routes API** enabled on the key. Restrict the key by API. With `MAPS_PROVIDER=mock` every place and route is **simulated** and labelled that way in the UI.
-
-### Enabling the AI (Day 2)
-Set `OPENAI_API_KEY` and `OPENAI_MODEL` (any current model that supports function calling) in `server/.env`. Without them the app runs in manual mode, which is also the AI fallback.
-
-## Tests
+## Tests and evaluation
 ```bash
-cd server && npm test     # unit (planning/geo) + integration (API + real PostgreSQL)
+cd server
+npm test               # 79 tests: unit (planning, geo, navigation), orchestrator scenarios, API + real PostgreSQL, eval gate
+npm run eval           # 23 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
+npm run eval:openai    # same cases with the real model (a few cents) -> adds a column to docs/EVAL_RESULTS.md
+npm run ai:smoke       # one real-model run with the full trace (simulated maps)
+npm run maps:check     # checks the configured maps provider (geocode, nearby, route)
 ```
-Integration tests need the database running and `DATABASE_URL` set. GitHub Actions runs everything on every push (`.github/workflows/ci.yml`).
+Integration tests need the database and `DATABASE_URL`. GitHub Actions runs everything on every push.
 
-Fault injection for demos (PowerShell: `$env:MOCK_FAIL="route"; npm run dev`):
+**Fault injection for demos** (PowerShell: `$env:MOCK_FLAKY="nearby"; npm run dev`):
 - `MOCK_FAIL=route|geocode|nearby` → provider outage
 - `MOCK_FLAKY=nearby` → first call fails, the agent's bounded retry recovers
 
-Real-model check: `npm run ai:smoke` (or `npm run ai:smoke -- "your request"`) runs the planner once against OpenAI with simulated maps.
+## Mocked / simulated components
+- **Maps (`MAPS_PROVIDER=mock`)**: 7 demo places in St. John's, NL with approximate coordinates. Route time = straight line × 1.3 at 40 km/h. **No live traffic.** One café deliberately contains a prompt-injection string for the security demo.
+- **Simulated drive**: moves along the route about 120 m per second; "Go off route" shifts the position about 450 m.
+- **Dev login**: passwordless, disabled in production.
+- Not claimed: live traffic, predictive accuracy, safety certification or production readiness.
 
 ## Project layout
 ```
-db/init/            schema.sql, least-privilege role, dev seed
-server/src/
-  adapters/maps/    google.js (real) · mock.js (simulated) · index.js (interface + category allow-list)
-  ai/               modelAdapter.js (OpenAI + scripted) · prompts.js (versioned)
-  middleware/       auth · validate (zod) · idempotency · errors
-  services/         planning.js (deterministic feasibility) · tripService.js
-  routes/           REST endpoints
-server/tests/       unit + integration tests
-client/src/         React app (planner, map, history, geolocation hook)
-docs/               ARCHITECTURE.md · DATABASE.md · API.md
+db/init/              schema, least-privilege role, dev seed
+server/src/ai/        orchestrator, tool registry, prompts (versioned), model adapter
+server/src/services/  planning (deadlines), navigation (off-route/ETA), trips, agent logging
+server/src/adapters/  maps: google.js (real) · mock.js (simulated)
+server/eval/          evaluation cases, runner, CLI
+server/tests/         unit, scenario, integration, eval-gate tests
+client/src/           React app: AI panel, manual planner, navigation, map, history and preferences
+docs/                 architecture, AI design, security, evaluation, database, API
 ```
 
-## Implemented features (updated daily)
-| Feature | Acceptance scenario | Status |
-|---|---|---|
-| Location permission + denial fallback to typed address | — (baseline) | ✅ |
-| Verified place search; ambiguous results must be chosen by the user | Ambiguous request | ✅ manual flow (AI on Day 2) |
-| Multi-stop route, distance, ETA, deadline feasibility | Constraint conflict | ✅ deterministic check |
-| Provider outage → clear error, stops preserved | Provider/model outage | ✅ routing (AI on Day 2) |
-| Trip history: view, delete one, delete all, retention setting | — (baseline) | ✅ |
-| Preferences API: set, inspect, delete | Personalization control | ✅ API; active preferences shown in AI panel |
-| **AI trip-planning agent** (OpenAI function calling, strict schemas, tool allow-list, zod validation, bounded retries, confirm-before-save) | Ambiguous request, Mid-trip change | ✅ |
-| Deterministic deadline check + alternatives (skip optional stop / later arrival) | Constraint conflict | ✅ |
-| Place descriptions handled as untrusted data | Untrusted place content | ✅ |
-| AI timeout / error → manual fallback, text preserved | Provider/model outage | ✅ |
-
-## Mocked / simulated components
-- `MAPS_PROVIDER=mock`: places around St. John's, NL with approximate coordinates; route time = straight line × 1.3 at 40 km/h; **no live traffic**.
-- Dev login is passwordless and disabled in production.
- 
-## AI coding tools used
-- **Claude**: Used for initial boilerplate scaffolding (Express/TypeScript handlers, test templates), edge-case brainstorming, and documentation drafting.
-- **Human ownership & verification**: Designed the system boundaries, PostgreSQL schema, and deterministic validation/fallback logic; reviewed all diffs; verified CI/tests pass; audited for secrets (no `.env` committed) and prompt-injection/tool-execution guardrails.
-
+## My role and AI coding tools used
+<!-- Fill this in honestly in your own words before submitting. The brief asks what YOU designed,
+     implemented and verified, and which AI coding tools you used. Example structure: -->
+- **Designed:** _…_
+- **Implemented:** _…_
+- **Verified:** ran all tests locally and in CI, tested the real OpenAI model, found and fixed 3 issues (see `docs/AI_DESIGN.md` §7), ran the evaluation suite.
+- **AI coding tools used:** _e.g. Claude (Anthropic) for …_

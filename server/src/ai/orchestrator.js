@@ -15,6 +15,7 @@ import { AppError } from '../lib/errors.js';
 import { redactText, redactValue } from '../lib/redact.js';
 import { isoToLocalLabel } from '../lib/time.js';
 import { checkFeasibility } from '../services/planning.js';
+import { constraintReport } from '../services/constraints.js';
 
 export const LIMITS = {
   maxSteps: 10,         // model turns per user message (a typical plan needs 4)
@@ -208,6 +209,26 @@ async function finalizePlan(out, ctx, convo) {
     originalRequest: convo.originalRequest,
   };
 
+  // Constraint report + "why this route" (capability B). Reuse the optimizer's reasoning when the plan matches it.
+  const opt = ctx.lastOptimization;
+  const matches = opt && opt.destinationPlaceId === dest.placeId && JSON.stringify(opt.placeIds) === JSON.stringify(wps.map((w) => w.placeId));
+  let directRoute = matches ? opt.directRoute : null;
+  if (!directRoute && wps.length) {
+    try {
+      const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: [], avoidTolls: ctx.prefs.avoid_tolls === true });
+      if (Number.isFinite(r?.durationS)) directRoute = r;
+    } catch { /* direct route is only for the explanation */ }
+  }
+  const maxDetourMin = out.maxDetourMin ?? (matches ? opt.maxDetourMin : null);
+  plan.constraints = constraintReport({
+    waypoints: plan.waypoints, route, directRoute, feasibility, arriveBy: computed.arriveBy, maxDetourMin,
+    departMs: ctx.now().getTime(), utcOffsetMin: ctx.utcOffsetMin,
+    requests: matches ? opt.requests : [], dropped: matches ? opt.dropped : [],
+  });
+  plan.explanation = matches ? [...opt.explanation] : [];
+  if (!matches && directRoute) plan.explanation.push(`The stops add ${Math.max(0, Math.round((route.durationS - directRoute.durationS) / 60))} min of driving compared with going straight to ${dest.name}.`);
+  if (matches && opt.rejected.length) plan.rejected = opt.rejected.slice(0, 6);
+
   if (feasibility.feasible === false) {
     const lateMin = Math.ceil(-feasibility.slackS / 60);
     plan.alternatives.push({ kind: 'later_deadline', label: `Keep all stops and arrive about ${lateMin} min later (${isoToLocalLabel(feasibility.eta, ctx.utcOffsetMin)})` });
@@ -217,6 +238,7 @@ async function finalizePlan(out, ctx, convo) {
       const rest = wps.filter((_, j) => j !== i);
       try {
         const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: rest, avoidTolls: ctx.prefs.avoid_tolls === true });
+        if (!Number.isFinite(r?.durationS)) continue;
         const f = checkFeasibility({ driveS: r.durationS, dwellMinutes: rest.map((w) => w.dwellMin), arriveBy: computed.arriveBy, now: ctx.now() });
         plan.alternatives.push({
           kind: 'skip_stop', skipPlaceId: wps[i].placeId, priority: stops[i].priority,
@@ -245,6 +267,9 @@ function proposedResult(plan) {
     route: plan.route,
     feasibility: plan.feasibility,
     alternatives: plan.alternatives,
+    constraints: plan.constraints ?? [],
+    explanation: plan.explanation ?? [],
+    rejected: plan.rejected ?? [],
     requiresConfirmation: true,
   };
 }

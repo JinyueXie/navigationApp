@@ -25,7 +25,7 @@ export function History({ user, onUserChange }) {
   }
 
   return (
-    <div className="history">
+    <div>
       <h2>Trip history</h2>
       <div className="settings">
         <label><input type="checkbox" checked={user.save_history}

@@ -70,3 +70,32 @@ header .status { margin-left: auto; color: #666; font-size: 13px; }
 .meta { margin-top: 8px; }
 .divider { font-size: 12px; text-transform: uppercase; color: #888; text-align: center; border-bottom: 1px solid #e3e3df; line-height: 0; margin: 22px 0 14px; }
 .divider span { background: #fff; padding: 0 8px; }
+
+/* Live navigation */
+.start-nav { margin: 0 0 12px; }
+.nav-panel { margin-bottom: 14px; padding: 10px; border: 2px solid #1a57d6; border-radius: 10px; }
+.nav-panel h3 { margin: 0; }
+.row.between { justify-content: space-between; align-items: center; }
+.row.wrap { flex-wrap: wrap; margin-top: 8px; }
+.row.wrap .primary { width: auto; margin-top: 0; }
+.nav-status { margin-top: 6px; padding: 8px; border-radius: 8px; background: #eef7f0; }
+.nav-status.off { background: #fdecea; }
+.nav-status .big { font-size: 22px; font-weight: 700; }
+.nav-log { list-style: none; padding: 0; margin: 8px 0 0; font-size: 12px; color: #444; }
+.nav-log span { color: #888; margin-right: 4px; }
+.safety { font-size: 12px; }
+.prefs { margin-bottom: 28px; }
+.prefs table { width: 100%; border-collapse: collapse; background: #fff; }
+.prefs td { padding: 8px; border-bottom: 1px solid #eee; }
+
+/* Why this route */
+.why { margin: 8px 0; padding: 8px; background: #fff; border-radius: 6px; font-size: 13px; }
+.why summary { cursor: pointer; font-weight: 600; }
+.why ul { margin: 6px 0; padding-left: 18px; }
+.checks { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.checks td { padding: 3px 4px; vertical-align: top; border-top: 1px solid #eee; }
+.checks tr.met td:first-child { color: #1d6b3d; font-weight: 700; }
+.checks tr.violated td:first-child { color: #b3261e; font-weight: 700; }
+.checks tr.unknown td:first-child { color: #888; font-weight: 700; }
+.badge-must { background: #fde7e5; color: #8c1d18; }
+.badge-prefer { background: #eef0f3; color: #444; }

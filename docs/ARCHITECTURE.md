@@ -1,4 +1,4 @@
-# Architecture (Day 1 baseline — AI orchestration is added on Day 2)
+# Architecture
 
 ```mermaid
 flowchart LR
@@ -10,7 +10,8 @@ flowchart LR
   subgraph Server["Express API (Node.js) — TRUSTED"]
     MW[Middleware<br/>helmet · CORS · rate limit<br/>auth · zod validation · idempotency]
     SVC[Trip service<br/>deterministic planning<br/>feasibility / ETA]
-    ORCH[AI orchestrator<br/>tool registry + allow-list<br/><i>Day 2</i>]
+    ORCH[AI orchestrator<br/>tool registry + allow-list]
+    NAV[Navigation service<br/>off-route · ETA refresh]
     MA[Model adapter<br/>OpenAI · scripted mock]
     MAPS[Maps adapter<br/>Google · simulated mock]
   end
@@ -23,6 +24,7 @@ flowchart LR
   GEO -. coordinates (memory only) .-> UI
   MW --> SVC
   MW --> ORCH
+  MW --> NAV
   ORCH --> MA --> OAI
   ORCH -- validated tool calls only --> SVC
   SVC --> MAPS --> GMP
@@ -32,7 +34,7 @@ flowchart LR
 ## Trust boundaries
 1. **Browser → API:** everything from the client is untrusted. Every body/query/param is validated with zod; the server recomputes routes and decides data provenance itself.
 2. **API → providers:** Maps and model responses are untrusted *data*. Maps results are normalized by the adapter; free-text fields (place descriptions) will be wrapped as `<untrusted_data>` before reaching the model.
-3. **Model → tools (Day 2):** the model can only *propose* calls to allow-listed tools; arguments are validated with the same zod schemas as the REST API; no tool runs SQL, fetches arbitrary URLs or sends data out.
+3. **Model → tools:** the model can only *propose* calls to allow-listed tools; arguments are validated with the same zod schemas as the REST API; no tool runs SQL, fetches arbitrary URLs or sends data out.
 4. **API → database:** least-privilege role, parameterized queries only, 5 s statement timeout.
 
 ## Key decisions
@@ -48,7 +50,7 @@ flowchart LR
 
 ---
 
-# AI orchestration (Day 2)
+# AI orchestration
 
 ```mermaid
 sequenceDiagram
@@ -82,6 +84,7 @@ sequenceDiagram
 |---|---|---|
 | `geocode_place` | Name/address → verified candidates | Results stored server-side by `placeId`; model never sees coordinates |
 | `search_nearby_places` | Up to 4 stop categories near a known place in one call | Category allow-list; per-stop `requireAccessibleParking` filter; "no match" is reported, never invented |
+| `optimize_stops` | Picks places and order for all requested stops | Deterministic (`constraints.js`): hard filters, opening hours at arrival, detour, deadline; exact numbers from the provider |
 | `estimate_stop_duration` | Minutes per stop category | Fixed table, no AI guessing |
 | `compute_route` | Route + ETA + deadline check | All arithmetic in `planning.js`; model passes "HH:MM", server converts with the user's UTC offset |
 | `ask_clarification` | One question + options | Options must be verified `placeId`s; if the model forgets them after an ambiguous search, the server attaches the candidates |

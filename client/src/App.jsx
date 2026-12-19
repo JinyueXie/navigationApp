@@ -3,6 +3,7 @@ import { api, setToken, hasToken } from './lib/api.js';
 import { useGeolocation } from './hooks/useGeolocation.js';
 import { TripPlanner } from './components/TripPlanner.jsx';
 import { History } from './components/History.jsx';
+import { Preferences } from './components/Preferences.jsx';
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -28,7 +29,7 @@ export default function App() {
         <h1>Hariat Navigator</h1>
         <nav>
           <button className={tab === 'plan' ? 'active' : ''} onClick={() => setTab('plan')}>Plan</button>
-          <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>History</button>
+          <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>History &amp; privacy</button>
         </nav>
         <span className="status">
           {health?.ai?.enabled ? 'AI ready' : 'AI off · manual mode'} · maps: {health?.maps?.provider ?? '?'}
@@ -38,7 +39,7 @@ export default function App() {
       {health?.status === 'down' && <p className="error banner">Server unreachable. Check that the API is running.</p>}
       {tab === 'plan'
         ? <TripPlanner geo={geo} simulated={health?.maps?.simulated} />
-        : <History user={user} onUserChange={setUser} />}
+        : <div className="history"><Preferences /><History user={user} onUserChange={setUser} /></div>}
     </div>
   );
 }

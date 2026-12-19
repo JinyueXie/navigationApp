@@ -12,8 +12,10 @@ import { z } from 'zod';
 import { ALLOWED_CATEGORIES } from '../adapters/maps/index.js';
 import { checkFeasibility } from '../services/planning.js';
 import { localTimeToIso, isoToLocalLabel } from '../lib/time.js';
+import { chooseStops, constraintReport, isOpenAt } from '../services/constraints.js';
 
 export const OBJECTIVES = ['fastest', 'fewest_stops', 'lowest_energy', 'accessible', 'scenic'];
+export const FUEL_TYPES = ['regular', 'midgrade', 'premium', 'diesel', 'e85', 'lpg'];
 
 // Deterministic stop-duration table (minutes). Documented heuristic, not AI-generated.
 export const STOP_MINUTES = {
@@ -22,6 +24,25 @@ export const STOP_MINUTES = {
 };
 
 const PlaceId = z.string().min(1).max(300);
+
+// Provider OUTPUT validation: external API responses are untrusted too (malformed tool output).
+const ProviderPlace = z.object({
+  placeId: z.string().min(1), name: z.string().min(1),
+  lat: z.number().finite().min(-90).max(90), lng: z.number().finite().min(-180).max(180),
+}).passthrough();
+const ProviderRoute = z.object({
+  distanceM: z.number().finite().nonnegative(), durationS: z.number().finite().nonnegative(),
+  polyline: z.string(), legs: z.array(z.object({ distanceM: z.number().finite(), durationS: z.number().finite() })),
+}).passthrough();
+
+export class MalformedProviderData extends Error {
+  constructor(what) { super(`The ${what} provider returned malformed data, so it was discarded. Tell the user this step is unavailable; do not guess.`); this.code = 'MALFORMED_PROVIDER_DATA'; }
+}
+/** Keep only well-formed places; drop the rest (never pass broken coordinates on). */
+function validPlaces(list) {
+  if (!Array.isArray(list)) throw new MalformedProviderData('places');
+  return list.filter((p) => ProviderPlace.safeParse(p).success);
+}
 const LocalTime = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, 'Use 24h HH:MM');
 
 /** Sanitize third-party free text before the model sees it. */
@@ -44,6 +65,8 @@ function publicPlace(p, extra = {}) {
     category: categoryOf(p),
     dataSource: p.source,
     accessibleParking: p.accessibility?.wheelchairAccessibleParking ?? null,
+    fuelTypes: p.fuelTypes ?? null,
+    openingHoursKnown: Boolean(p.openingHours),
     description: untrusted(p.description),
     ...extra,
   };
@@ -51,6 +74,11 @@ function publicPlace(p, extra = {}) {
 
 function requirePlace(ctx, placeId) {
   const p = ctx.places.get(placeId);
+  if (!p && placeId === 'current_location') {
+    const err = new Error('The user has not shared their location, so "current_location" is unavailable. Ask for a starting address, geocode it, and pass its placeId as originPlaceId.');
+    err.code = 'NO_ORIGIN';
+    throw err;
+  }
   if (!p) {
     const err = new Error(`Unknown placeId "${placeId}". Only use placeIds returned by geocode_place or search_nearby_places in this conversation.`);
     err.code = 'UNKNOWN_PLACE';
@@ -60,13 +88,8 @@ function requirePlace(ctx, placeId) {
 }
 
 /** Shared by compute_route and plan finalization. */
-export async function routeFor(ctx, { destinationPlaceId, stops, arriveByLocalTime }) {
-  if (!ctx.places.has('current_location')) {
-    const err = new Error('No starting point: the user has not shared their location. Ask the user for a starting address.');
-    err.code = 'NO_ORIGIN';
-    throw err;
-  }
-  const origin = ctx.places.get('current_location');
+export async function routeFor(ctx, { originPlaceId = 'current_location', destinationPlaceId, stops, arriveByLocalTime }) {
+  const origin = requirePlace(ctx, originPlaceId);
   const dest = requirePlace(ctx, destinationPlaceId);
   const wps = stops.map((s) => {
     const p = requirePlace(ctx, s.placeId);
@@ -77,6 +100,7 @@ export async function routeFor(ctx, { destinationPlaceId, stops, arriveByLocalTi
   const route = await ctx.maps.computeRoute({
     origin, destination: dest, waypoints: wps, avoidTolls: ctx.prefs.avoid_tolls === true,
   });
+  if (!ProviderRoute.safeParse(route).success) throw new MalformedProviderData('routing');
   const feasibility = checkFeasibility({ driveS: route.durationS, dwellMinutes: wps.map((w) => w.dwellMin), arriveBy, now: ctx.now() });
   return { origin, dest, wps, route, feasibility, arriveBy };
 }
@@ -104,7 +128,7 @@ export const tools = {
     },
     schema: z.object({ query: z.string().trim().min(2).max(200) }),
     async run({ query }, ctx) {
-      const found = await ctx.maps.geocode(query, ctx.places.get('current_location'));
+      const found = validPlaces(await ctx.maps.geocode(query, ctx.places.get('current_location')));
       found.forEach((p) => ctx.places.set(p.placeId, p));
       ctx.lastAmbiguous = found.length > 1 ? found.map((p) => p.placeId) : null;
       return { candidates: found.map((p) => publicPlace(p)), count: found.length, ambiguous: found.length > 1 };
@@ -138,7 +162,7 @@ export const tools = {
       const near = requirePlace(ctx, nearPlaceId);
       const results = [];
       for (const { category, requireAccessibleParking } of searches) {
-        let found = await ctx.maps.searchNearby({ category, near, radiusM: 10000, limit: 5 });
+        let found = validPlaces(await ctx.maps.searchNearby({ category, near, radiusM: 10000, limit: 5 }));
         if (requireAccessibleParking) found = found.filter((p) => p.accessibility?.wheelchairAccessibleParking === true);
         found.forEach((p) => ctx.places.set(p.placeId, p));
         results.push({
@@ -165,10 +189,11 @@ export const tools = {
   },
 
   compute_route: {
-    description: 'Compute the driving route from the user\'s current location through the stops (in order) to the destination, with ETA and a deadline check calculated by the server. Never calculate times yourself.',
+    description: 'Compute the driving route from the starting point through the stops (in order) to the destination, with ETA and a deadline check calculated by the server. Never calculate times yourself.',
     parameters: {
-      type: 'object', additionalProperties: false, required: ['destinationPlaceId', 'stops', 'arriveByLocalTime'],
+      type: 'object', additionalProperties: false, required: ['originPlaceId', 'destinationPlaceId', 'stops', 'arriveByLocalTime'],
       properties: {
+        originPlaceId: { type: 'string', description: '"current_location" if the user shared their location, otherwise the placeId of the starting address they gave' },
         destinationPlaceId: { type: 'string' },
         stops: {
           type: 'array',
@@ -181,12 +206,128 @@ export const tools = {
       },
     },
     schema: z.object({
+      originPlaceId: PlaceId,
       destinationPlaceId: PlaceId,
       stops: z.array(z.object({ placeId: PlaceId, dwellMin: z.number().int().min(0).max(240).nullable() })).max(8),
       arriveByLocalTime: LocalTime.nullable(),
     }),
     async run(args, ctx) {
       return routeSummary(await routeFor(ctx, args), ctx);
+    },
+  },
+
+
+  optimize_stops: {
+    description: 'Best way to fit the requested stops into the trip, decided by the SERVER: finds candidates for each stop type, applies hard constraints (accessible parking, fuel type, open at arrival), picks the combination and stop order that best fits the objective, checks the real route, deadline and max detour, and explains the choice. Prefer this over search_nearby_places + compute_route whenever the user asks for stops.',
+    parameters: {
+      type: 'object', additionalProperties: false,
+      required: ['originPlaceId', 'destinationPlaceId', 'stops', 'keepOrder', 'objective', 'arriveByLocalTime', 'maxDetourMin'],
+      properties: {
+        originPlaceId: { type: 'string' },
+        destinationPlaceId: { type: 'string' },
+        stops: {
+          type: 'array', description: 'One entry per stop type the user asked for (at most 4)',
+          items: {
+            type: 'object', additionalProperties: false, required: ['category', 'priority', 'requireAccessibleParking', 'fuelType', 'dwellMin'],
+            properties: {
+              category: { type: 'string', enum: ALLOWED_CATEGORIES },
+              priority: { type: 'string', enum: ['must', 'prefer'], description: '"must" if required, "prefer" if optional ("if possible", "maybe", "if there is time")' },
+              requireAccessibleParking: { type: 'boolean' },
+              fuelType: { type: ['string', 'null'], enum: [...FUEL_TYPES, null], description: 'Only for gas stations, if the user (or a saved preference) names one' },
+              dwellMin: { type: ['integer', 'null'], description: 'Minutes at the stop if the user said, else null for the standard time' },
+            },
+          },
+        },
+        keepOrder: { type: 'boolean', description: 'true if the user fixed the order ("first…, then…", "after the gas station"); false lets the server optimize the order' },
+        objective: { type: 'string', enum: OBJECTIVES },
+        arriveByLocalTime: { type: ['string', 'null'] },
+        maxDetourMin: { type: ['integer', 'null'], description: 'If the user limits how far out of the way the stops may take them, in minutes' },
+      },
+    },
+    schema: z.object({
+      originPlaceId: PlaceId,
+      destinationPlaceId: PlaceId,
+      stops: z.array(z.object({
+        category: z.enum(ALLOWED_CATEGORIES), priority: z.enum(['must', 'prefer']), requireAccessibleParking: z.boolean(),
+        fuelType: z.enum(FUEL_TYPES).nullable(), dwellMin: z.number().int().min(0).max(240).nullable(),
+      })).min(1).max(4),
+      keepOrder: z.boolean(),
+      objective: z.enum(OBJECTIVES),
+      arriveByLocalTime: LocalTime.nullable(),
+      maxDetourMin: z.number().int().min(0).max(180).nullable(),
+    }),
+    async run(args, ctx) {
+      const origin = requirePlace(ctx, args.originPlaceId);
+      const dest = requirePlace(ctx, args.destinationPlaceId);
+      const departMs = ctx.now().getTime();
+      const arriveBy = args.arriveByLocalTime ? localTimeToIso(args.arriveByLocalTime, ctx.utcOffsetMin, ctx.now()) : undefined;
+
+      // 1. Candidates near the start and near the destination (verified places only).
+      const requests = [];
+      for (const st of args.stops) {
+        const seen = new Map();
+        for (const near of [origin, dest]) {
+          const found = validPlaces(await ctx.maps.searchNearby({ category: st.category, near, radiusM: 10000, limit: 5 }));
+          found.forEach((p) => { ctx.places.set(p.placeId, p); seen.set(p.placeId, p); });
+        }
+        requests.push({ ...st, dwellMin: st.dwellMin ?? STOP_MINUTES[st.category] ?? 10, candidates: [...seen.values()] });
+      }
+
+      // 2. Deterministic choice of places and order.
+      const choice = chooseStops({ origin, dest, requests, keepOrder: args.keepOrder, objective: args.objective, departMs, utcOffsetMin: ctx.utcOffsetMin });
+      const asWaypoints = (chosen) => chosen.map((c) => ({ ...c.place, category: c.request.category, dwellMin: c.request.dwellMin, priority: c.request.priority }));
+      let wps = asWaypoints(choice.chosen);
+      const dropped = [...choice.dropped];
+      const explanation = [...choice.explanation];
+
+      // 3. Exact numbers from the provider: the chosen route and the direct route (for the detour).
+      const exact = async (list) => {
+        const route = await ctx.maps.computeRoute({ origin, destination: dest, waypoints: list, avoidTolls: ctx.prefs.avoid_tolls === true });
+        if (!ProviderRoute.safeParse(route).success) throw new MalformedProviderData('routing');
+        return { route, feasibility: checkFeasibility({ driveS: route.durationS, dwellMinutes: list.map((w) => w.dwellMin), arriveBy, now: ctx.now() }) };
+      };
+      const direct = await exact([]);
+      let best = await exact(wps);
+      const detourOf = (r) => Math.round((r.route.durationS - direct.route.durationS) / 60);
+      // compare in seconds so a 40-second detour still counts against a 0-minute limit
+      const breaksMust = (r) => (arriveBy && r.feasibility.feasible === false) || (args.maxDetourMin != null && r.route.durationS - direct.route.durationS > args.maxDetourMin * 60);
+
+      // 4. If a "must" constraint breaks, try dropping optional stops before giving up.
+      if (breaksMust(best) && wps.some((w) => w.priority === 'prefer')) {
+        const mustOnly = wps.filter((w) => w.priority === 'must');
+        const alt = await exact(mustOnly);
+        if (!breaksMust(alt)) {
+          const why = arriveBy && best.feasibility.feasible === false ? 'your arrival deadline' : `your ${args.maxDetourMin}-minute detour limit`;
+          wps.filter((w) => w.priority === 'prefer').forEach((w) => {
+            dropped.push({ request: requests.find((r) => r.category === w.category), reason: `optional, and keeping it would break ${why}` });
+            explanation.push(`Skipped ${w.name}: it was optional and would break ${why}.`);
+          });
+          wps = mustOnly; best = alt;
+        }
+      }
+
+      explanation.push(`The stops add ${Math.max(0, detourOf(best))} min of driving compared with going straight to ${dest.name}.`);
+      const report = constraintReport({ waypoints: wps, route: best.route, directRoute: direct.route, feasibility: best.feasibility, arriveBy, maxDetourMin: args.maxDetourMin, departMs, utcOffsetMin: ctx.utcOffsetMin, requests, dropped });
+      ctx.lastOptimization = { destinationPlaceId: dest.placeId, placeIds: wps.map((w) => w.placeId), explanation, rejected: choice.rejected, dropped, requests, maxDetourMin: args.maxDetourMin, directRoute: direct.route };
+
+      let t = departMs;
+      return {
+        recommendedStops: wps.map((w, i) => {
+          t += (best.route.legs[i]?.durationS ?? 0) * 1000;
+          const arrival = isoToLocalLabel(new Date(t).toISOString(), ctx.utcOffsetMin);
+          t += w.dwellMin * 60_000;
+          return { placeId: w.placeId, name: w.name, category: w.category, priority: w.priority, dwellMin: w.dwellMin, arrival };
+        }),
+        driveMinutes: Math.round(best.route.durationS / 60),
+        detourMinutes: Math.max(0, detourOf(best)),
+        eta: isoToLocalLabel(best.feasibility.eta, ctx.utcOffsetMin),
+        meetsDeadline: best.feasibility.feasible,
+        constraints: report.map(({ constraint, priority, status }) => ({ constraint, priority, status })),
+        explanation,
+        rejectedCandidates: choice.rejected.slice(0, 6),
+        droppedStops: dropped.map((d) => ({ category: d.request?.category, reason: d.reason })),
+        next: 'Call propose_plan with recommendedStops in this order (use their dwellMin and priority) and pass maxDetourMin.',
+      };
     },
   },
 
@@ -214,8 +355,9 @@ export const tools = {
     terminal: true,
     description: 'Submit the final trip plan for the user to review. Call compute_route first. The server re-checks everything and the user must press Confirm before anything is saved.',
     parameters: {
-      type: 'object', additionalProperties: false, required: ['destinationPlaceId', 'stops', 'arriveByLocalTime', 'objective', 'summary'],
+      type: 'object', additionalProperties: false, required: ['originPlaceId', 'destinationPlaceId', 'stops', 'arriveByLocalTime', 'maxDetourMin', 'objective', 'summary'],
       properties: {
+        originPlaceId: { type: 'string' },
         destinationPlaceId: { type: 'string' },
         stops: {
           type: 'array',
@@ -229,14 +371,17 @@ export const tools = {
           },
         },
         arriveByLocalTime: { type: ['string', 'null'] },
+        maxDetourMin: { type: ['integer', 'null'] },
         objective: { type: 'string', enum: OBJECTIVES },
         summary: { type: 'string', description: 'One or two sentences for the user explaining the plan and any trade-off' },
       },
     },
     schema: z.object({
+      originPlaceId: PlaceId,
       destinationPlaceId: PlaceId,
       stops: z.array(z.object({ placeId: PlaceId, dwellMin: z.number().int().min(0).max(240).nullable(), priority: z.enum(['must', 'prefer']) })).max(8),
       arriveByLocalTime: LocalTime.nullable(),
+      maxDetourMin: z.number().int().min(0).max(180).nullable(),
       objective: z.enum(OBJECTIVES),
       summary: z.string().trim().min(1).max(500),
     }),

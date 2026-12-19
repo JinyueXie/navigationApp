@@ -1,8 +1,11 @@
 // Google Maps Platform adapter. All provider-specific logic stays in this file.
 // Uses: Geocoding API, Places API (New), Routes API (computeRoutes).
 import { upstream } from '../../lib/errors.js';
+import { haversine } from '../../lib/geo.js';
 
 const TIMEOUT_MS = 6000;
+// Google fuel types -> app fuel types
+const FUEL = { REGULAR_UNLEADED: 'regular', MIDGRADE: 'midgrade', PREMIUM: 'premium', SP91: 'regular', SP95: 'premium', SP98: 'premium', DIESEL: 'diesel', TRUCK_DIESEL: 'diesel', E85: 'e85', LPG: 'lpg' };
 
 export function createGoogleAdapter({ apiKey }) {
   async function call(url, { method = 'GET', body, fieldMask } = {}) {
@@ -33,17 +36,20 @@ export function createGoogleAdapter({ apiKey }) {
     types: p.types ?? [],
     description: p.editorialSummary?.text ?? null, // UNTRUSTED text
     accessibility: p.accessibilityOptions ?? null,
+    openingHours: p.regularOpeningHours?.periods ? { periods: p.regularOpeningHours.periods } : null,
+    fuelTypes: p.fuelOptions?.fuelPrices ? [...new Set(p.fuelOptions.fuelPrices.map((f) => FUEL[f.type]).filter(Boolean))] : null,
+    evConnectors: p.evChargeOptions?.connectorAggregation ? p.evChargeOptions.connectorAggregation.map((c) => String(c.type).replace('EV_CONNECTOR_TYPE_', '').toLowerCase()) : null,
     source: 'provider',
   });
 
-  const PLACE_FIELDS = 'places.id,places.displayName,places.formattedAddress,places.location,places.types,places.editorialSummary,places.accessibilityOptions';
+  const PLACE_FIELDS = 'places.id,places.displayName,places.formattedAddress,places.location,places.types,places.editorialSummary,places.accessibilityOptions,places.regularOpeningHours,places.fuelOptions,places.evChargeOptions';
 
   return {
     name: 'google',
 
     async geocode(text, near) {
       // Text Search handles both addresses and POI names ("Avalon Mall").
-      const body = { textQuery: text, maxResultCount: 5 };
+      const body = { textQuery: text, pageSize: 5 };
       if (near) body.locationBias = { circle: { center: { latitude: near.lat, longitude: near.lng }, radius: 50000 } };
       const data = await call('https://places.googleapis.com/v1/places:searchText', { method: 'POST', body, fieldMask: PLACE_FIELDS });
       return (data.places ?? []).map(toPlace);
@@ -56,11 +62,14 @@ export function createGoogleAdapter({ apiKey }) {
         locationRestriction: { circle: { center: { latitude: near.lat, longitude: near.lng }, radius: radiusM } },
       };
       const data = await call('https://places.googleapis.com/v1/places:searchNearby', { method: 'POST', body, fieldMask: PLACE_FIELDS });
-      return (data.places ?? []).map(toPlace);
+      return (data.places ?? []).map(toPlace)
+        .map((p) => ({ ...p, distanceM: Math.round(haversine(near, p)) }))
+        .sort((a, b) => a.distanceM - b.distanceM);
     },
 
     async computeRoute({ origin, destination, waypoints = [], departAt, avoidTolls = false }) {
-      const wp = (p) => (p.placeId ? { placeId: p.placeId } : { location: { latLng: { latitude: p.lat, longitude: p.lng } } });
+      // Use Google's placeId only for Google places; everything else (current location, typed points) by coordinates.
+      const wp = (p) => (p.placeId && p.provider === 'google' ? { placeId: p.placeId } : { location: { latLng: { latitude: p.lat, longitude: p.lng } } });
       const body = {
         origin: wp(origin),
         destination: wp(destination),

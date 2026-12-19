@@ -44,6 +44,7 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
         onPreview({
           stops: [{ ...p.origin, kind: 'origin' }, ...p.waypoints.map((w) => ({ ...w, kind: 'waypoint' })), { ...p.destination, kind: 'destination' }],
           polyline: r.route.polyline,
+          route: r.route,
         });
         setText('');
       } else if (r.status === 'clarify') {
@@ -131,6 +132,24 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
               <p className="hint">Options:</p>
               <ul>{result.alternatives.map((a, i) => <li key={i}>{a.label}</li>)}</ul>
             </div>
+          )}
+          {(result.explanation?.length > 0 || result.constraints?.length > 0) && (
+            <details className="why" open>
+              <summary>Why this route</summary>
+              {result.explanation?.length > 0 && <ul>{result.explanation.map((e, i) => <li key={i}>{e}</li>)}</ul>}
+              {result.constraints?.length > 0 && (
+                <table className="checks"><tbody>
+                  {result.constraints.map((c, i) => (
+                    <tr key={i} className={c.status}>
+                      <td>{c.status === 'met' ? '✓' : c.status === 'violated' ? '✗' : '?'}</td>
+                      <td>{c.constraint}<div className="hint">{c.detail}</div></td>
+                      <td><span className={`badge badge-${c.priority}`}>{c.priority}</span></td>
+                    </tr>
+                  ))}
+                </tbody></table>
+              )}
+              {result.rejected?.length > 0 && <p className="hint">Not chosen: {result.rejected.map((r) => `${r.name.replace(' (simulated)', '')} (${r.reason})`).join(', ')}</p>}
+            </details>
           )}
           <p className="hint">Route data: <SourceBadge source={result.route.source} />{!result.route.trafficAware && ' · no live traffic'}</p>
           {saved ? <p className="ok">Saved to history.</p> : (

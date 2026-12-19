@@ -22,6 +22,9 @@ Codes: `BAD_REQUEST` 400 · `UNAUTHORIZED` 401 · `NOT_FOUND` 404 · `CONFLICT` 
 | POST | `/places/geocode` | Resolve text to verified place candidates |
 | POST | `/places/nearby` | Category search (allow-listed categories) near a point |
 | POST | `/routes` | Compute a multi-stop route + deadline feasibility (no save) |
+| POST | `/agent/plan` | AI planner: `{message, conversationId?, selectedPlaceId?, location?, utcOffsetMin}` → `clarify` / `proposed` / `fallback` |
+| POST | `/agent/confirm` | Save the proposed AI plan — **requires `Idempotency-Key`** |
+| POST | `/navigation/update` | Live progress: `{position, accuracyM, polyline, routeDurationS, remainingDwellS, offRouteStreak}` → off-route, reroute flag, ETA. Position is not stored |
 | GET | `/trips` | Trip history (`?limit=&before=`) |
 | POST | `/trips` | Save a trip — **requires `Idempotency-Key`** |
 | GET / DELETE | `/trips/:id` | View or delete one trip |
@@ -71,3 +74,24 @@ Same body as `/routes` plus optional `title`, `originalRequest`, `objective`. He
 PUT /api/preferences/avoid_tolls
 { "value": true }
 ```
+
+### POST /agent/plan
+```http
+POST /api/agent/plan
+{ "message": "Take me to the mall and stop for gas", "location": { "lat": 47.575, "lng": -52.73 }, "utcOffsetMin": -210 }
+```
+```json
+{ "conversationId": "…", "status": "clarify", "question": "Which mall do you mean?",
+  "options": [ { "placeId": "mock-avalon-mall", "name": "Avalon Mall", "dataSource": "simulated" }, { "placeId": "mock-village-mall", "name": "Village Shopping Centre" } ],
+  "activePreferences": { "avoid_tolls": true },
+  "trace": [ { "step": 1, "tool": "geocode_place", "args": { "query": "the mall" }, "status": "ok", "attempts": 1 } ],
+  "usage": { "input": 2891, "output": 61 }, "latencyMs": 2510 }
+```
+Next turn: `{ "conversationId": "…", "selectedPlaceId": "mock-avalon-mall" }` → `status: "proposed"` with `plan`, `route`, `feasibility`, `alternatives`, `requiresConfirmation: true`. On AI failure: `status: "fallback"`, `reason` ∈ `AI_DISABLED, MODEL_TIMEOUT, MODEL_UNAVAILABLE, STEP_LIMIT, TOO_MANY_TOOL_ERRORS`.
+
+### POST /navigation/update
+```json
+{ "distanceToRouteM": 363, "thresholdM": 50, "offRoute": true, "offRouteStreak": 2, "reroute": true,
+  "progressPct": 22, "remainingM": 2100, "remainingDriveS": 240, "remainingDwellS": 300, "eta": "…", "arrived": false }
+```
+The client recalculates via `POST /routes` from the current position when `reroute` is true (after 2 consecutive off-route readings, to ignore GPS jitter).

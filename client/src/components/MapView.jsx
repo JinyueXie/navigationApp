@@ -4,9 +4,12 @@ import { decodePolyline } from '../lib/polyline.js';
 
 const DEFAULT_CENTER = [47.5615, -52.7126]; // St. John's, NL — used only when no location is available
 
-function FitBounds({ points }) {
+function FitBounds({ points, follow, me }) {
   const map = useMap();
+  // While navigating, keep the current position in view without re-zooming every tick.
+  useEffect(() => { if (follow && me && !map.getBounds().pad(-0.2).contains([me.lat, me.lng])) map.panTo([me.lat, me.lng], { animate: false }); }, [follow, me?.lat, me?.lng]);
   useEffect(() => {
+    if (follow) return;
     if (points.length > 1) map.fitBounds(points, { padding: [40, 40], animate: false });
     else if (points.length === 1) map.setView(points[0], 14, { animate: false });
   }, [map, JSON.stringify(points)]);
@@ -15,7 +18,7 @@ function FitBounds({ points }) {
 
 const COLORS = { origin: '#1d7a46', waypoint: '#c47f00', destination: '#b3261e', me: '#1a57d6' };
 
-export function MapView({ stops = [], polyline, me }) {
+export function MapView({ stops = [], polyline, me, follow = false }) {
   const line = polyline ? decodePolyline(polyline) : [];
   const stopPts = stops.map((s) => [s.lat, s.lng]);
   const fitPts = line.length ? line : me ? [[me.lat, me.lng], ...stopPts] : stopPts;
@@ -36,7 +39,7 @@ export function MapView({ stops = [], polyline, me }) {
           <Tooltip>You (±{me.accuracyM ?? '?'} m)</Tooltip>
         </CircleMarker>
       )}
-      <FitBounds points={fitPts} />
+      <FitBounds points={fitPts} follow={follow} me={me} />
     </MapContainer>
   );
 }

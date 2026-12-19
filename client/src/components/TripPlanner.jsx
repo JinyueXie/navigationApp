@@ -3,6 +3,7 @@ import { api } from '../lib/api.js';
 import { PlaceSearch, SourceBadge } from './PlaceSearch.jsx';
 import { MapView } from './MapView.jsx';
 import { AgentPanel } from './AgentPanel.jsx';
+import { NavigationPanel } from './NavigationPanel.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
 
 // Manual (non-AI) trip planner. This is also the fallback UI when the AI is unavailable.
@@ -18,6 +19,8 @@ export function TripPlanner({ geo, simulated }) {
   // One idempotency key per draft: double-clicking "Save" cannot create two trips.
   const [idemKey, setIdemKey] = useState(() => crypto.randomUUID());
   const [aiPreview, setAiPreview] = useState(null); // AI-proposed route shown on the map (not saved)
+  const [navigating, setNavigating] = useState(null); // { stops, route } while live navigation runs
+  const [navView, setNavView] = useState(null);       // { polyline, me } from the navigation panel
 
   // Use current location as origin when permission is granted.
   useEffect(() => {
@@ -34,6 +37,9 @@ export function TripPlanner({ geo, simulated }) {
   ].filter(Boolean), [origin, destination, waypoints]);
 
   const strip = ({ source, kind, ...p }) => p; // server decides provenance
+
+  // The route that "Start navigation" will follow: the manual plan, or else the AI-proposed one.
+  const activeRoute = plan ? { stops, route: plan.route } : aiPreview?.route ? { stops: aiPreview.stops, route: aiPreview.route } : null;
   const body = () => ({
     origin: strip(origin), destination: strip(destination), waypoints: waypoints.map(strip),
     ...(arriveBy ? { arriveBy: todayAt(arriveBy) } : {}),
@@ -70,6 +76,11 @@ export function TripPlanner({ geo, simulated }) {
   return (
     <div className="planner">
       <aside className="panel">
+        {navigating ? (
+          <NavigationPanel key={navigating.route.polyline} active={navigating} onView={setNavView} onExit={() => { setNavigating(null); setNavView(null); }} />
+        ) : activeRoute && (
+          <button className="primary start-nav" onClick={() => setNavigating(activeRoute)}>▶ Start navigation</button>
+        )}
         <AgentPanel location={geo.position} onPreview={setAiPreview} onUseManually={loadPlan} />
         <h2 className="divider"><span>or plan manually</span></h2>
         <section>
@@ -143,7 +154,7 @@ export function TripPlanner({ geo, simulated }) {
         )}
         {simulated && <p className="sim-banner">Maps provider is in SIMULATED mode — places and times are demo data.</p>}
       </aside>
-      <MapView stops={aiPreview && !plan ? aiPreview.stops : stops} polyline={plan ? plan.route.polyline : aiPreview?.polyline} me={geo.position} />
+      <MapView stops={navigating ? navigating.stops : aiPreview && !plan ? aiPreview.stops : stops} polyline={navView?.polyline ?? (plan ? plan.route.polyline : aiPreview?.polyline)} me={navView?.me ?? geo.position} follow={Boolean(navView)} />
     </div>
   );
 }

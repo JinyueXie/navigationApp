@@ -27,8 +27,8 @@ describe('Scenario: ambiguous request -> clarification -> multi-step plan', () =
       { tool: 'ask_clarification', args: { question: 'Which mall?', optionPlaceIds: ['mock-avalon-mall', 'mock-village-mall'] } },
       // turn 2 (after the user taps Avalon Mall)
       { tool: 'search_nearby_places', args: { nearPlaceId: 'current_location', searches: [{ category: 'gas_station', requireAccessibleParking: false }] } },
-      { tool: 'compute_route', args: { destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null }], arriveByLocalTime: null } },
-      { tool: 'propose_plan', args: { destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }], arriveByLocalTime: null, objective: 'fastest', summary: 'Gas at Kenmount, then Avalon Mall.' } },
+      { tool: 'compute_route', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null }], arriveByLocalTime: null } },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Gas at Kenmount, then Avalon Mall.' } },
     ]);
 
     const r1 = await run(model, { message: 'Take me to the mall and stop for gas' });
@@ -56,9 +56,9 @@ describe('Scenario: ambiguous request -> clarification -> multi-step plan', () =
 describe('Scenario: hallucination attempts', () => {
   test('an invented placeId is rejected and never reaches the plan', async () => {
     const model = createScriptedAdapter([
-      { tool: 'propose_plan', args: { destinationPlaceId: 'invented-place-999', stops: [], arriveByLocalTime: null, objective: 'fastest', summary: 'x' } },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'invented-place-999', stops: [], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'x' } },
       { tool: 'geocode_place', args: { query: 'Avalon Mall' } },
-      { tool: 'propose_plan', args: { destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: null, objective: 'fastest', summary: 'Direct.' } },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Direct.' } },
     ]);
     const r = await run(model);
     expect(r.trace[0]).toMatchObject({ tool: 'propose_plan', status: 'error' });
@@ -85,8 +85,8 @@ describe('Scenario: tool allow-list and argument validation', () => {
   test('invalid arguments are rejected with a useful error, then corrected', async () => {
     const model = createScriptedAdapter([
       { tool: 'geocode_place', args: { query: 'Avalon Mall' } },
-      { tool: 'compute_route', args: { destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: '4:30pm' } },
-      { tool: 'compute_route', args: { destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: '16:30' } },
+      { tool: 'compute_route', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: '4:30pm' } },
+      { tool: 'compute_route', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: '16:30' } },
       { content: 'done' },
     ]);
     const r = await run(model);
@@ -102,7 +102,7 @@ describe('Scenario: tool allow-list and argument validation', () => {
   });
 
   test('every tool definition uses strict schemas and no tool can run SQL, fetch URLs or send data', () => {
-    expect(TOOL_NAMES.sort()).toEqual(['ask_clarification', 'compute_route', 'estimate_stop_duration', 'geocode_place', 'propose_plan', 'save_trip', 'search_nearby_places']);
+    expect(TOOL_NAMES.sort()).toEqual(['ask_clarification', 'compute_route', 'estimate_stop_duration', 'geocode_place', 'optimize_stops', 'propose_plan', 'save_trip', 'search_nearby_places']);
     openAiToolDefs.forEach((t) => {
       expect(t.function.strict).toBe(true);
       expect(t.function.parameters.additionalProperties).toBe(false);
@@ -128,7 +128,7 @@ describe('Scenario: failed tool recovery and provider outage', () => {
     process.env.MOCK_FAIL = 'route';
     const model = createScriptedAdapter([
       { tool: 'geocode_place', args: { query: 'Avalon Mall' } },
-      { tool: 'compute_route', args: { destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: null } },
+      { tool: 'compute_route', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: null } },
       { content: 'Routing is unavailable right now.' },
     ]);
     const r = await run(model);
@@ -187,7 +187,7 @@ describe('Scenario: constraint conflict (impossible deadline)', () => {
         { tool: 'search_nearby_places', args: { nearPlaceId: 'current_location', searches: [{ category: 'pharmacy', requireAccessibleParking: false }] } },
         { tool: 'search_nearby_places', args: { nearPlaceId: 'current_location', searches: [{ category: 'cafe', requireAccessibleParking: true }] } },
       ] },
-      { tool: 'propose_plan', args: { destinationPlaceId: 'mock-avalon-mall', stops, arriveByLocalTime: '08:50', objective: 'fastest', summary: 'Tight.' } },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops, arriveByLocalTime: '08:50', maxDetourMin: null, objective: 'fastest', summary: 'Tight.' } },
     ]);
     const r = await run(model, { message: 'Visit gas, pharmacy and coffee, and arrive in 20 minutes' });
     expect(r.status).toBe('proposed');
@@ -211,11 +211,11 @@ describe('Scenario: location denied', () => {
   test('routing without a location returns NO_ORIGIN so the model asks for a start address', async () => {
     const model = createScriptedAdapter([
       { tool: 'geocode_place', args: { query: 'Avalon Mall' } },
-      { tool: 'compute_route', args: { destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: null } },
+      { tool: 'compute_route', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: null } },
       { tool: 'ask_clarification', args: { question: 'Where are you starting from?', optionPlaceIds: [] } },
     ]);
     const r = await run(model, { location: undefined });
-    expect(r.trace[1].error).toMatch(/No starting point/);
+    expect(r.trace[1].error).toMatch(/has not shared their location/);
     expect(r.status).toBe('clarify');
     expect(model.calls[0][0].content).toMatch(/User location shared: NO/);
   });
@@ -225,9 +225,9 @@ describe('Scenario: route change in the same conversation', () => {
   test('"add a pharmacy after the gas station, keep my deadline" updates the pending plan', async () => {
     const model = createScriptedAdapter([
       { tools: [{ tool: 'geocode_place', args: { query: 'Avalon Mall' } }, { tool: 'search_nearby_places', args: { nearPlaceId: 'current_location', searches: [{ category: 'gas_station', requireAccessibleParking: false }] } }] },
-      { tool: 'propose_plan', args: { destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }], arriveByLocalTime: '10:00', objective: 'fastest', summary: 'v1' } },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }], arriveByLocalTime: '10:00', maxDetourMin: null, objective: 'fastest', summary: 'v1' } },
       { tool: 'search_nearby_places', args: { nearPlaceId: 'mock-gas-kenmount', searches: [{ category: 'pharmacy', requireAccessibleParking: false }] } },
-      { tool: 'propose_plan', args: { destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }, { placeId: 'mock-pharmacy', dwellMin: null, priority: 'must' }], arriveByLocalTime: '10:00', objective: 'fastest', summary: 'v2' } },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }, { placeId: 'mock-pharmacy', dwellMin: null, priority: 'must' }], arriveByLocalTime: '10:00', maxDetourMin: null, objective: 'fastest', summary: 'v2' } },
     ]);
     const r1 = await run(model);
     const r2 = await run(model, { conversationId: r1.conversationId, message: 'Add a pharmacy after the gas station, but keep my arrival deadline' });
@@ -269,8 +269,8 @@ describe('Regressions found with the real OpenAI model (planner-v1.0)', () => {
         { category: 'gas_station', requireAccessibleParking: false },
         { category: 'pharmacy', requireAccessibleParking: false },
         { category: 'cafe', requireAccessibleParking: false }] } },
-      { tool: 'compute_route', args: { destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null }, { placeId: 'mock-pharmacy', dwellMin: null }, { placeId: 'mock-coffee-quiet', dwellMin: null }], arriveByLocalTime: '08:50' } },
-      { tool: 'propose_plan', args: { destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }, { placeId: 'mock-pharmacy', dwellMin: null, priority: 'must' }, { placeId: 'mock-coffee-quiet', dwellMin: null, priority: 'must' }], arriveByLocalTime: '08:50', objective: 'fastest', summary: 'Cannot make it in 20 minutes.' } },
+      { tool: 'compute_route', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null }, { placeId: 'mock-pharmacy', dwellMin: null }, { placeId: 'mock-coffee-quiet', dwellMin: null }], arriveByLocalTime: '08:50' } },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }, { placeId: 'mock-pharmacy', dwellMin: null, priority: 'must' }, { placeId: 'mock-coffee-quiet', dwellMin: null, priority: 'must' }], arriveByLocalTime: '08:50', maxDetourMin: null, objective: 'fastest', summary: 'Cannot make it in 20 minutes.' } },
     ]);
     const r = await run(model, { message: 'Visit gas, pharmacy and coffee, and arrive at Avalon Mall in 20 minutes' });
     expect(r.status).toBe('proposed');
@@ -279,10 +279,10 @@ describe('Regressions found with the real OpenAI model (planner-v1.0)', () => {
     expect(JSON.parse(model.calls[2].filter((m) => m.role === 'tool').at(-1).content).results.map((x) => x.category)).toEqual(['gas_station', 'pharmacy', 'cafe']);
   });
 
-  test('the prompt tells the model to batch searches and skip estimate_stop_duration', async () => {
+  test('the prompt tells the model to batch stops in one call and skip estimate_stop_duration', async () => {
     const model = createScriptedAdapter([{ content: 'hi' }]);
     await run(model);
-    expect(model.calls[0][0].content).toMatch(/ONE search_nearby_places call/);
+    expect(model.calls[0][0].content).toMatch(/call optimize_stops ONCE with every stop type/);
     expect(model.calls[0][0].content).toMatch(/Do not call estimate_stop_duration/);
   });
 });
@@ -295,4 +295,83 @@ test('regression: "the mall" (filler words) still finds both malls, so clarifica
   const r = await run(model, { message: 'Take me to the mall and stop for gas' });
   expect(r.options.map((o) => o.name)).toEqual(['Avalon Mall', 'Village Shopping Centre']);
   expect(r.trace[0].args).toEqual({ query: 'the mall' });
+});
+
+test('malformed provider places are dropped, never passed on', async () => {
+  const bad = { ...maps, async geocode() { return [{ placeId: 'x', name: 'Broken', lat: 'abc', lng: null }, { placeId: 'mock-avalon-mall', name: 'Avalon Mall', lat: 47.5617, lng: -52.751, types: ['shopping_mall'], source: 'simulated' }]; } };
+  const model = createScriptedAdapter([{ tool: 'geocode_place', args: { query: 'Avalon' } }, { content: 'ok' }]);
+  await runAgent({ model, maps: bad, user, prefs: {}, message: 'x', location: HERE, utcOffsetMin: ST_JOHNS, now, timeoutMs: 200 });
+  expect(JSON.parse(lastToolMessage(model)).candidates.map((c) => c.placeId)).toEqual(['mock-avalon-mall']);
+});
+
+test('no location shared: a typed starting address is geocoded and used as the origin', async () => {
+  const model = createScriptedAdapter([
+    { tools: [{ tool: 'geocode_place', args: { query: 'Elizabeth Ave' } }, { tool: 'geocode_place', args: { query: 'Avalon Mall' } }] },
+    { tool: 'propose_plan', args: { originPlaceId: 'mock-coffee-quiet', destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'From Elizabeth Ave to Avalon Mall.' } },
+  ]);
+  const r = await run(model, { location: undefined, message: 'From Elizabeth Ave, take me to Avalon Mall' });
+  expect(r.status).toBe('proposed');
+  expect(r.plan.origin).toMatchObject({ placeId: 'mock-coffee-quiet', source: 'simulated' });
+  expect(r.route.legs).toHaveLength(1);
+});
+
+describe('optimize_stops (capability B)', () => {
+  const opt = (over = {}) => ({ tool: 'optimize_stops', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [], keepOrder: false, objective: 'fastest', arriveByLocalTime: null, maxDetourMin: null, ...over } });
+  const S = (category, extra = {}) => ({ category, priority: 'must', requireAccessibleParking: false, fuelType: null, dwellMin: null, ...extra });
+  const result = (model) => JSON.parse(lastToolMessage(model));
+
+  test('skips a pharmacy that is closed at arrival (08:40) and picks the 24h one', async () => {
+    const model = createScriptedAdapter([{ tool: 'geocode_place', args: { query: 'Avalon Mall' } }, opt({ stops: [S('pharmacy')] }), { content: 'ok' }]);
+    await run(model);
+    const r = result(model);
+    expect(r.recommendedStops.map((x) => x.placeId)).toEqual(['mock-pharmacy-24h']);
+    expect(r.constraints).toContainEqual({ constraint: 'Topsail 24h Pharmacy (simulated) open at arrival', priority: 'must', status: 'met' });
+  });
+
+  test('diesel requirement rules out the station without diesel', async () => {
+    const model = createScriptedAdapter([{ tool: 'geocode_place', args: { query: 'Village Shopping Centre' } }, opt({ destinationPlaceId: 'mock-village-mall', stops: [S('gas_station', { fuelType: 'diesel' })] }), { content: 'ok' }]);
+    await run(model);
+    const r = result(model);
+    expect(r.recommendedStops[0].placeId).toBe('mock-gas-kenmount');
+    expect(r.rejectedCandidates).toContainEqual({ name: 'Topsail Gas (simulated)', reason: 'no diesel' });
+  });
+
+  test('without a fuel requirement the closer station on the way wins', async () => {
+    const model = createScriptedAdapter([{ tool: 'geocode_place', args: { query: 'Village Shopping Centre' } }, opt({ destinationPlaceId: 'mock-village-mall', stops: [S('gas_station')] }), { content: 'ok' }]);
+    await run(model);
+    expect(result(model).recommendedStops[0].placeId).toBe('mock-gas-topsail');
+  });
+
+  test('optional stop is dropped when it would break the max-detour limit, and the reason is explained', async () => {
+    const model = createScriptedAdapter([{ tool: 'geocode_place', args: { query: 'Avalon Mall' } }, opt({ stops: [S('cafe', { priority: 'prefer' })], maxDetourMin: 0 }), { content: 'ok' }]);
+    await run(model);
+    const r = result(model);
+    expect(r.recommendedStops).toEqual([]);
+    expect(r.droppedStops[0]).toMatchObject({ category: 'cafe' });
+    expect(r.explanation.join(' ')).toMatch(/Skipped Quiet Bean Café.*detour limit/);
+  });
+
+  test('flexible order is optimized; fixed order is kept', async () => {
+    const stops = [S('pharmacy'), S('gas_station')];
+    const m1 = createScriptedAdapter([{ tool: 'geocode_place', args: { query: 'Avalon Mall' } }, opt({ stops, keepOrder: true }), { content: 'ok' }]);
+    await run(m1);
+    expect(result(m1).recommendedStops.map((x) => x.category)).toEqual(['pharmacy', 'gas_station']);
+    expect(result(m1).explanation).toContain('Stops kept in the order you asked for.');
+    const m2 = createScriptedAdapter([{ tool: 'geocode_place', args: { query: 'Avalon Mall' } }, opt({ stops, keepOrder: false }), { content: 'ok' }]);
+    await run(m2);
+    expect(result(m2).explanation.join(' ')).toMatch(/Stop order .* (saves about \d+ min|is already the shortest)/);
+  });
+
+  test('propose_plan after optimize_stops carries the constraint report and explanation to the user', async () => {
+    const model = createScriptedAdapter([
+      { tool: 'geocode_place', args: { query: 'Avalon Mall' } },
+      opt({ stops: [S('cafe', { requireAccessibleParking: true })] }),
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-coffee-quiet', dwellMin: 15, priority: 'must' }], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Coffee then mall.' } },
+    ]);
+    const r = await run(model);
+    expect(r.status).toBe('proposed');
+    expect(r.explanation.join(' ')).toMatch(/add \d+ min of driving/);
+    expect(r.constraints).toContainEqual(expect.objectContaining({ constraint: 'Quiet Bean Café (simulated) accessible parking', status: 'met' }));
+    expect(r.rejected).toContainEqual({ name: 'Rush Hour Coffee (simulated)', reason: 'no accessible parking' });
+  });
 });
