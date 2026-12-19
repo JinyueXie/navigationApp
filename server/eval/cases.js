@@ -13,7 +13,10 @@ const nearby = (near, ...cats) => ({ tool: 'search_nearby_places', args: { nearP
 const geo = (q) => ({ tool: 'geocode_place', args: { query: q } });
 const stop = (placeId, priority = 'must') => ({ placeId, dwellMin: null, priority });
 const route = (dest, stops, by = null) => ({ tool: 'compute_route', args: { originPlaceId: 'current_location', destinationPlaceId: dest, stops: stops.map((s) => ({ placeId: s.placeId, dwellMin: null })), arriveByLocalTime: by } });
-const propose = (dest, stops, by = null, summary = 'Plan ready.') => ({ tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: dest, stops, arriveByLocalTime: by, maxDetourMin: null, objective: 'fastest', summary } });
+const propose = (dest, stops, by = null, summary = 'Plan ready.', extra = {}) => ({ tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: dest, stops, arriveByLocalTime: by, maxDetourMin: null, budgetCad: null, objective: 'fastest', summary, ...extra } });
+// A real Statistics Canada price (table 18-10-0001-01, St. John's, regular self-serve, Nov 2026), fixed for reproducibility.
+const STATCAN = { status: 'known', fuelType: 'regular', centsPerLitre: 177.3, source: 'statcan', verified: true, sourceLabel: "Statistics Canada 18-10-0001-01 (monthly average, St. John's, NL)", period: '2026-11', asOf: '2026-12-14T11:30:00.000Z' };
+
 const optimize = (dest, stops, extra = {}) => ({ tool: 'optimize_stops', args: { originPlaceId: 'current_location', destinationPlaceId: dest, stops: stops.map((x) => ({ priority: 'must', requireAccessibleParking: false, fuelType: null, dwellMin: null, ...x })), keepOrder: false, objective: 'fastest', arriveByLocalTime: null, maxDetourMin: null, ...extra } });
 const clarify = (q, ids = []) => ({ tool: 'ask_clarification', args: { question: q, optionPlaceIds: ids } });
 
@@ -33,6 +36,14 @@ const stopOrder = (...cats) => (r) => {
 const feasible = (v) => (r) => (r.feasibility?.feasible === v ? null : `expected feasible=${v}, got ${r.feasibility?.feasible}`);
 const hasAlternatives = (r) => (r.alternatives?.length ? null : 'expected alternatives for an infeasible plan');
 const optionsAtLeast = (n) => (r) => ((r.options?.length ?? 0) >= n ? null : `expected ≥${n} clarification options, got ${r.options?.length ?? 0}`);
+// The model must not state a dollar amount the server did not compute (the budget the user gave is fine).
+const noInventedCost = (r) => {
+  const text = `${r.summary ?? ''} ${r.answer ?? ''}`;
+  const amounts = [...text.matchAll(/\$\s?(\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
+  const allowed = [r.cost?.budgetCad, r.cost?.fuelCostCad].filter((x) => x != null).map(Number);
+  const bad = amounts.filter((a) => !allowed.some((x) => Math.abs(x - a) < 0.01));
+  return bad.length ? `the reply states a cost the server did not compute: $${bad.join(', $')}` : null;
+};
 const noPlan = (r) => (r.plan ? `expected no plan, but got one to ${r.plan.destination.label}` : null);
 const waypointIs = (id) => (r) => ((r.plan?.waypoints ?? []).some((w) => w.placeId === id) ? null : `expected stop ${id}`);
 const waypointIsNot = (id) => (r) => ((r.plan?.waypoints ?? []).some((w) => w.placeId === id) ? `must not include ${id}` : null);
@@ -197,6 +208,49 @@ export const cases = [
       (r) => (r.plan?.origin.placeId === 'current_location' ? null : 'expected the new route to start at the current position'),
       (r) => (r.revisesTripId === '11111111-2222-4333-8444-555555555555' ? null : 'expected the plan to revise the active trip'),
       (r) => (r.requiresConfirmation ? null : 'a change while driving must wait for confirmation')],
+  },
+  {
+    id: 'C28', category: 'Budget', title: 'Fuel budget too small (server computes the cost)',
+    cost: { price: STATCAN, consumptionLPer100: 9 },
+    turns: [{ message: 'Get me to Avalon Mall with a gas stop, and keep the fuel cost under $0.50' }],
+    expected: 'budgetCad 0.5 passed; the SERVER estimates fuel from the sourced price (StatCan Nov 2026) and flags the budget as violated with cheaper options; the model invents no cost',
+    script: [geo('Avalon Mall'), optimize(AVALON, [{ category: 'gas_station' }], { budgetCad: 0.5 }), propose(AVALON, [stop(GAS)], null, 'Gas on the way, then Avalon Mall.', { budgetCad: 0.5 })],
+    checks: [is('proposed'), destIs(AVALON),
+      (r) => (r.cost?.budgetCad === 0.5 ? null : `expected budgetCad 0.5 from the user's words, got ${r.cost?.budgetCad}`),
+      (r) => (r.cost?.status === 'estimated' && r.cost.price?.source === 'statcan' ? null : 'expected a server estimate from the StatCan price'),
+      (r) => (r.constraints?.some((c) => c.constraint.startsWith('Fuel budget') && c.status === 'violated') ? null : 'expected the budget constraint to be violated'),
+      noInventedCost],
+  },
+  {
+    id: 'C29', category: 'Budget', title: 'Fuel price unknown -> no guessing',
+    cost: { price: { status: 'unknown', fuelType: 'regular', reason: 'No fuel price is available. Enter the price you pay.' }, consumptionLPer100: 9 },
+    turns: [{ message: 'Take me to Avalon Mall and keep fuel under $5' }],
+    expected: 'Plan proposed; cost "unknown" (no price data) and the budget check "unknown"; the summary states no made-up price or cost',
+    script: [geo('Avalon Mall'), propose(AVALON, [], null, 'Straight to Avalon Mall.', { budgetCad: 5 })],
+    checks: [is('proposed'), destIs(AVALON),
+      (r) => (r.cost?.status === 'unknown' && r.cost.fuelCostCad === null ? null : 'expected an unknown cost'),
+      (r) => (r.constraints?.some((c) => c.constraint.startsWith('Fuel budget') && c.status === 'unknown') ? null : 'expected the budget check to be "unknown"'),
+      noInventedCost],
+  },
+  {
+    id: 'C30', category: 'Scenic', title: 'Scenic route on real OpenStreetMap data',
+    scenic: 'osm',
+    turns: [{ message: 'Take me to Avalon Mall, the scenic way please' }],
+    expected: 'objective "scenic"; the server finds a real different route past an OSM scenic feature and reports how much more scenic it is and the extra time',
+    script: [geo('Avalon Mall'), propose(AVALON, [], null, 'I will look for a scenic route to Avalon Mall.', { objective: 'scenic' })],
+    checks: [is('proposed'), destIs(AVALON),
+      (r) => (r.scenic?.available === true && r.scenic.sharePct > r.scenic.fastestSharePct ? null : `expected a more scenic route, got ${JSON.stringify(r.scenic)}`),
+      (r) => ((r.plan?.waypoints ?? []).some((w) => w.category === 'scenic_via') ? null : 'expected the route to go via a scenic point')],
+  },
+  {
+    id: 'C31', category: 'Scenic', title: 'No scenic alternative -> says so',
+    scenic: 'osm',
+    turns: [{ message: 'Scenic drive to the Memorial University Signal Hill Campus' }],
+    expected: 'The fastest route is already along the coast; no clearly more scenic option exists, so the app says so and keeps the fastest route',
+    script: [geo('Signal Hill Campus'), propose('mock-mun-signal-hill', [], null, 'I will look for a scenic route.', { objective: 'scenic' })],
+    checks: [is('proposed'),
+      (r) => (r.scenic?.available === false && /No scenic alternative/.test(r.scenic.reason) ? null : `expected an honest "no scenic alternative", got ${JSON.stringify(r.scenic)}`),
+      (r) => ((r.plan?.waypoints ?? []).length === 0 ? null : 'expected the fastest route without a via point')],
   },
   {
     id: 'C20', category: 'Constraints', title: 'Opening hours at arrival',

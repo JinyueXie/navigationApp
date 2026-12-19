@@ -3,6 +3,17 @@ import { runAgent } from '../src/ai/orchestrator.js';
 import { createScriptedAdapter } from '../src/ai/modelAdapter.js';
 import { createMockAdapter } from '../src/adapters/maps/mock.js';
 import { PROMPT_VERSION } from '../src/ai/prompts.js';
+import fs from 'node:fs';
+import { indexFeatures } from '../src/services/scenic.js';
+// The real OpenStreetMap scenic dataset (the same rows the database is seeded with).
+let scenicCache = null;
+function scenicIndex() {
+  if (!scenicCache) {
+    const d = JSON.parse(fs.readFileSync(new URL('../knowledge/scenic-stjohns.json', import.meta.url), 'utf8'));
+    scenicCache = indexFeatures(d.features.map(([kind, name, lat, lng, osmRef]) => ({ kind, name, lat, lng, osmRef })));
+  }
+  return scenicCache;
+}
 
 export const EVAL_NOW = new Date('2026-12-19T12:00:00Z'); // 08:30 in St. John's
 export const EVAL_OFFSET = -210;
@@ -37,6 +48,8 @@ export async function runCase(c, makeModel, { price = { in: 0, out: 0 } } = {}) 
         conversationId,
         location: c.location === null ? undefined : (c.location ?? HERE),
         activeTrip: c.activeTrip,
+        cost: c.cost,
+        scenic: c.scenic === 'osm' ? scenicIndex() : undefined,
         utcOffsetMin: EVAL_OFFSET,
         now: () => EVAL_NOW,
         timeoutMs: c.timeoutMs ?? 20_000,

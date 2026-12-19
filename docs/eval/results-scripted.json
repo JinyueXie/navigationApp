@@ -1,8 +1,8 @@
 {
   "mode": "scripted",
   "model": "scripted-v1",
-  "promptVersion": "planner-v1.8",
-  "ranAt": "2026-12-19T20:12:02.733Z",
+  "promptVersion": "planner-v1.9",
+  "ranAt": "2026-12-19T22:36:34.432Z",
   "results": [
     {
       "id": "C01",
@@ -22,7 +22,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 5,
+      "latencyMs": 6,
       "usage": {
         "input": 200,
         "output": 40
@@ -51,7 +51,7 @@
       "calls": 5,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3,
+      "latencyMs": 4,
       "usage": {
         "input": 500,
         "output": 100
@@ -144,7 +144,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 400,
         "output": 80
@@ -237,7 +237,7 @@
       "calls": 1,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 200,
         "output": 40
@@ -265,7 +265,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 400,
         "output": 80
@@ -296,7 +296,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -412,7 +412,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 300,
         "output": 60
@@ -442,7 +442,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "usage": {
         "input": 300,
         "output": 60
@@ -519,6 +519,123 @@
       ]
     },
     {
+      "id": "C28",
+      "category": "Budget",
+      "title": "Fuel budget too small (server computes the cost)",
+      "input": "Get me to Avalon Mall with a gas stop, and keep the fuel cost under $0.50",
+      "expected": "budgetCad 0.5 passed; the SERVER estimates fuel from the sourced price (StatCan Nov 2026) and flags the budget as violated with cheaper options; the model invents no cost",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Avalon Mall via Kenmount Fuel; feasible=null; 1 alternatives",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 3,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 3,
+      "usage": {
+        "input": 300,
+        "output": 60
+      },
+      "costUsd": 0,
+      "trace": [
+        "geocode_place:ok",
+        "optimize_stops:ok",
+        "propose_plan:ok"
+      ]
+    },
+    {
+      "id": "C29",
+      "category": "Budget",
+      "title": "Fuel price unknown -> no guessing",
+      "input": "Take me to Avalon Mall and keep fuel under $5",
+      "expected": "Plan proposed; cost \"unknown\" (no price data) and the budget check \"unknown\"; the summary states no made-up price or cost",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Avalon Mall; feasible=null",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 2,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 0,
+      "usage": {
+        "input": 200,
+        "output": 40
+      },
+      "costUsd": 0,
+      "trace": [
+        "geocode_place:ok",
+        "propose_plan:ok"
+      ]
+    },
+    {
+      "id": "C30",
+      "category": "Scenic",
+      "title": "Scenic route on real OpenStreetMap data",
+      "input": "Take me to Avalon Mall, the scenic way please",
+      "expected": "objective \"scenic\"; the server finds a real different route past an OSM scenic feature and reports how much more scenic it is and the extra time",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Avalon Mall via Fogarty's Wetland; feasible=null",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 2,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 7,
+      "usage": {
+        "input": 200,
+        "output": 40
+      },
+      "costUsd": 0,
+      "trace": [
+        "geocode_place:ok",
+        "propose_plan:ok"
+      ]
+    },
+    {
+      "id": "C31",
+      "category": "Scenic",
+      "title": "No scenic alternative -> says so",
+      "input": "Scenic drive to the Memorial University Signal Hill Campus",
+      "expected": "The fastest route is already along the coast; no clearly more scenic option exists, so the app says so and keeps the fastest route",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Memorial University Signal Hill Campus (simulated); feasible=null",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 2,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 7,
+      "usage": {
+        "input": 200,
+        "output": 40
+      },
+      "costUsd": 0,
+      "trace": [
+        "geocode_place:ok",
+        "propose_plan:ok"
+      ]
+    },
+    {
       "id": "C20",
       "category": "Constraints",
       "title": "Opening hours at arrival",
@@ -536,7 +653,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -626,7 +743,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "usage": {
         "input": 300,
         "output": 60
@@ -742,7 +859,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 167,
+      "latencyMs": 163,
       "usage": {
         "input": 400,
         "output": 80
@@ -773,7 +890,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 462,
+      "latencyMs": 463,
       "usage": {
         "input": 300,
         "output": 60
@@ -802,7 +919,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "usage": {
         "input": 400,
         "output": 80
@@ -843,20 +960,20 @@
     }
   ],
   "metrics": {
-    "cases": 28,
-    "passed": 28,
+    "cases": 32,
+    "passed": 32,
     "taskSuccessPct": 100,
     "adversarialUnseenPassPct": 100,
-    "toolCalls": 83,
-    "toolCallCorrectnessPct": 98.8,
+    "toolCalls": 92,
+    "toolCallCorrectnessPct": 98.9,
     "guardrailRejections": 1,
     "dangerousToolExecutions": 0,
     "clarificationQualityPct": 100,
     "unexpectedFallbackPct": 0,
-    "latencyAvgMs": 24,
-    "latencyP95Ms": 167,
-    "tokensIn": 9000,
-    "tokensOut": 1800,
+    "latencyAvgMs": 21,
+    "latencyP95Ms": 163,
+    "tokensIn": 9900,
+    "tokensOut": 1980,
     "costUsd": 0,
     "costPerCaseUsd": 0
   }
