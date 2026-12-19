@@ -2,7 +2,7 @@
   "mode": "scripted",
   "model": "scripted-v1",
   "promptVersion": "planner-v1.7",
-  "ranAt": "2026-12-19T18:22:42.819Z",
+  "ranAt": "2026-12-19T19:38:32.121Z",
   "results": [
     {
       "id": "C01",
@@ -22,7 +22,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 8,
+      "latencyMs": 6,
       "usage": {
         "input": 200,
         "output": 40
@@ -51,7 +51,7 @@
       "calls": 5,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3,
+      "latencyMs": 4,
       "usage": {
         "input": 500,
         "output": 100
@@ -83,7 +83,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -144,7 +144,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "usage": {
         "input": 400,
         "output": 80
@@ -296,7 +296,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 300,
         "output": 60
@@ -326,7 +326,7 @@
       "calls": 4,
       "badCalls": 1,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 400,
         "output": 80
@@ -412,7 +412,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -472,7 +472,7 @@
       "calls": 7,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "usage": {
         "input": 700,
         "output": 140
@@ -506,7 +506,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3,
+      "latencyMs": 4,
       "usage": {
         "input": 300,
         "output": 60
@@ -566,7 +566,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "usage": {
         "input": 300,
         "output": 60
@@ -596,7 +596,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -654,7 +654,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 300,
         "output": 60
@@ -712,7 +712,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 162,
+      "latencyMs": 160,
       "usage": {
         "input": 400,
         "output": 80
@@ -743,7 +743,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 464,
+      "latencyMs": 466,
       "usage": {
         "input": 300,
         "output": 60
@@ -824,7 +824,7 @@
     "clarificationQualityPct": 100,
     "unexpectedFallbackPct": 0,
     "latencyAvgMs": 24,
-    "latencyP95Ms": 162,
+    "latencyP95Ms": 160,
     "tokensIn": 8700,
     "tokensOut": 1740,
     "costUsd": 0,

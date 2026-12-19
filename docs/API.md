@@ -67,6 +67,17 @@ Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIR
 | DELETE | `/trips` | Delete all history |
 | GET | `/preferences` | List explicit preferences |
 | PUT / DELETE | `/preferences/:key` | Set or delete one preference |
+| GET | `/eta/model` | The prototype ETA model: label (simulated dataset, seed 42) and fitted per-hour P10/P50/P90 table |
+| GET | `/disruptions` | The user's active disruption events (simulated / user-reported), each with `source` and `verified` |
+| DELETE | `/disruptions` | Clear the user's disruption events |
+| POST | `/disruptions/simulate` | Demo: `{type, position, polyline, aheadM?}` → places a **simulated** event on the route ahead (`201`) |
+| POST | `/disruptions/report` | `{type, location, note?}` → a user-reported event, stored as **unverified** (`201`) |
+| POST | `/disruptions/:id/evaluate` | `{position, destination, waypoints?, polyline, routeDurationS, remainingDriveS, remainingDwellS?, utcOffsetMin}` → impact on the current route, best bypass (re-routed by the provider), evidence and a recommendation; the user decides |
+| GET | `/voice/status` | Whether server speech-to-text is configured, and the model |
+| POST | `/voice/transcribe` | `{audio (base64 16 kHz mono WAV, ≤ ~2 MB), hints?}` → `{text, model, audioStored: false}` (voice rate tier) |
+| POST | `/vision/sign` | `{image (data URL: JPEG/PNG/WebP, ≤ ~4 MB), hint?, at?, utcOffsetMin}` → transcription + deterministic interpretation (vision rate tier) |
+
+`type` for disruptions ∈ `road_closure, congestion, severe_weather`. Voice, vision and disruption state are never written to the database; audio and images are processed in memory only.
 
 ### POST /places/geocode
 ```http
@@ -137,3 +148,46 @@ Next turn: `{ "conversationId": "…", "selectedPlaceId": "mock-avalon-mall" }` 
   "progressPct": 22, "remainingM": 2100, "remainingDriveS": 240, "remainingDwellS": 300, "eta": "…", "arrived": false }
 ```
 The client recalculates via `POST /routes` from the current position when `reroute` is true (after 2 consecutive off-route readings, to ignore GPS jitter).
+
+### POST /disruptions/:id/evaluate
+```json
+{ "event": { "id": "…", "type": "road_closure", "title": "Road closure", "blocking": true, "source": "simulated", "verified": false },
+  "current": { "blocked": true, "durationS": null },
+  "alternative": { "route": { "…": "provider route" }, "durationS": 540, "avoids": true, "extraVsPlanMin": 3,
+                   "etaRange": { "earliest": "…", "likely": "…", "latest": "…", "confidence": "medium", "drivers": [ "…" ], "deadlineRisk": null, "model": "Prototype ETA model …" } },
+  "impactMin": null,
+  "evidence": { "source": "simulated", "verified": false, "sourceLabel": "Simulated event (demo data)", "reportedAt": "…" },
+  "recommendation": "Reroute: the current route is blocked. The bypass adds about 3 min.", "reroute": true }
+```
+`alternative` is `null` when no bypass avoids the event; the recommendation then says so. Nothing is rerouted until the user chooses **Reroute**.
+
+### POST /voice/transcribe
+```http
+POST /api/voice/transcribe
+{ "audio": "UklGRi…", "hints": ["Avalon Mall", "Village Shopping Centre"] }
+```
+```json
+{ "text": "Take me to Avalon Mall", "model": "gpt-4o-mini-transcribe", "audioStored": false }
+```
+Errors: `503 TRANSCRIPTION_UNAVAILABLE` (no key: the browser recognizer is used instead), `400 BAD_AUDIO` (not a WAV), `502 TRANSCRIPTION_FAILED`.
+
+### POST /vision/sign
+```http
+POST /api/vision/sign
+{ "image": "data:image/png;base64,iVBOR…", "hint": "parking_sign", "utcOffsetMin": -210 }
+```
+```json
+{ "reading": { "kind": "parking_sign", "readableText": "NO PARKING 8AM-6PM MON-FRI", "overallConfidence": 0.9, "uncertainties": [],
+               "rules": [ { "type": "no_parking", "text": "NO PARKING 8AM-6PM MON-FRI", "days": "Mon-Fri", "startTime": "8:00", "endTime": "18:00", "limitMinutes": null, "confidence": 0.9 } ] },
+  "interpretation": { "decision": "likely_not_allowed", "summary": "No parking applies at that time (\"NO PARKING 8AM-6PM MON-FRI\").",
+                      "requiresConfirmation": true, "lowConfidence": false, "disclaimer": "Automatic reading of a photo can be wrong. …" },
+  "at": "2026-12-19T15:00:00.000Z", "model": "…", "usage": { "input": 1200, "output": 180 }, "imageStored": false }
+```
+The model only transcribes; the server computes `decision` (`likely_allowed` / `likely_not_allowed` / `unclear` / `info`), and low confidence (< 0.6) always gives `unclear`. Errors: `503 VISION_UNAVAILABLE`, `502 VISION_FAILED`, `502 VISION_MALFORMED`.
+
+### GET /eta/model
+```json
+{ "model": "Prototype ETA model — fitted on a simulated dataset (seed 42, 5,000 trips); not production-grade",
+  "table": [ { "hour": 8, "n": 208, "p10": 0.97, "p50": 1.14, "p90": 1.31, "label": "rush hour" } ] }
+```
+`p10` / `p50` / `p90` are ratios of actual ÷ provider travel time for that hour of the day, from the simulated dataset (`n` trips); the numbers above are illustrative.

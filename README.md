@@ -24,7 +24,7 @@ Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (ve
 | **F. Disruptions**: closure / congestion ahead detected during navigation, impact vs bypass, recommendation with source (simulated/user/provider), user confirms reroute | **Disruption and uncertainty** | `disruptions.js`, `NavigationPanel.jsx` |
 | **H. Retrieval**: curated local notes (entrances, accessible parking, EV chargers), cited answers [N001], abstains on missing or stale evidence, notes treated as untrusted | **Untrusted place content** | `retrieval.js`, `knowledge/notes.json` |
 | **G. Photo of a sign**: vision model transcribes a parking sign / road notice into structured rules with confidence; server decides "allowed / not allowed / unclear" for the time; always asks to confirm; can report a closure as unverified | — | `routes/vision.js`, `signs.js`, `SignCheck.jsx` |
-| **C. Voice (prototype)**: conversation mode with voice-activity detection, OpenAI transcription with place-name hints, barge-in (talk over the assistant to interrupt), "did you say…?", choose by name or "number two", saving needs a spoken "confirm"; touch alternative always available; **driving mode** hides typing and details while navigating | **Mid-trip change** (by voice) | `useVoice.js`, `routes/voice.js`, `voiceIntent.js` |
+| **C. Voice (prototype)**: turn-based listening (mic closes at end of speech, reopens only for an answer), voice-activity detection, spoken "confirm" → "start navigation?" → "yes" starts it, OpenAI transcription with place-name hints, barge-in (talk over the assistant to interrupt), "did you say…?", choose by name or "number two", saving needs a spoken "confirm"; touch alternative always available; **driving mode** hides typing and details while navigating | **Mid-trip change** (by voice) | `useVoice.js`, `routes/voice.js`, `voiceIntent.js` |
 | **E. ETA range (prototype)**: likely arrival + range + confidence + uncertainty drivers + deadline risk, from a model fitted on a reproducible simulated dataset | **Disruption and uncertainty** | `etaModel.js`, `EtaRange.jsx` |
 | Trip history with delete one / delete all / retention setting | — (baseline) | `History.jsx` |
 
@@ -72,7 +72,13 @@ npm run maps:check     # checks the configured maps provider (geocode, nearby, r
 npm run vision:smoke -- ../docs/demo/parking-sign.png   # reads a sign photo with your real model
 npm run eta:dataset    # exports the simulated ETA dataset (seed 42) and the fitted model table
 ```
-Integration tests need the database and `DATABASE_URL`. GitHub Actions runs everything on every push.
+Browser end-to-end tests (Playwright; simulated maps + a keyless scripted model, needs the database):
+```bash
+cd client
+npx playwright install chromium   # once
+npm run test:e2e                  # 3 key journeys; starts its own API (:4100) and web app (:5174)
+```
+Integration tests need the database and `DATABASE_URL`. GitHub Actions runs everything on every push: unit + integration tests, then the E2E job (Playwright report uploaded on failure).
 
 **Fault injection for demos** (PowerShell: `$env:MOCK_FLAKY="nearby"; npm run dev`):
 - `MOCK_FAIL=route|geocode|nearby` → provider outage
@@ -87,6 +93,11 @@ Integration tests need the database and `DATABASE_URL`. GitHub Actions runs ever
 - **Local notes** (`server/knowledge/notes.json`): demo content written for this assessment, not verified on site; one note contains a planted prompt injection for testing.
 - **Email**: simulated in-memory inbox (dev only). **Dev login**: passwordless, disabled in production.
 - Not claimed: live traffic, predictive accuracy, safety certification or production readiness.
+
+## Known limitations
+- **Conversations are kept in server memory** (30-minute expiry): a restart loses an unconfirmed plan, and they are not shared across server instances. Disruption events are kept the same way.
+- **No budget or scenic routing:** no fuel-price, toll-cost or scenery data; `scenic` is accepted but ranked like `fastest`.
+- More in [docs/AI_DESIGN.md §8](docs/AI_DESIGN.md) (model non-determinism, simulated data, ETA prototype, disruption bypass, sign reading).
 
 ## Project layout
 ```

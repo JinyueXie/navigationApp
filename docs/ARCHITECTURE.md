@@ -33,7 +33,7 @@ flowchart LR
 
 ## Trust boundaries
 1. **Browser → API:** everything from the client is untrusted. Every body/query/param is validated with zod; the server recomputes routes and decides data provenance itself.
-2. **API → providers:** Maps and model responses are untrusted *data*. Maps results are normalized by the adapter; free-text fields (place descriptions) will be wrapped as `<untrusted_data>` before reaching the model.
+2. **API → providers:** Maps and model responses are untrusted *data*. Maps results are normalized by the adapter; free-text fields (place descriptions, retrieved local notes) are stripped of `<`/`>`, truncated and wrapped in `<untrusted_data>` before reaching the model (`untrusted()` in `server/src/ai/tools.js`).
 3. **Model → tools:** the model can only *propose* calls to allow-listed tools; arguments are validated with the same zod schemas as the REST API; no tool runs SQL, fetches arbitrary URLs or sends data out.
 4. **API → database:** least-privilege role, parameterized queries only, 5 s statement timeout.
 
