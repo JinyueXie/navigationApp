@@ -8,17 +8,20 @@ import { config } from '../../config/index.js';
 import { createGoogleAdapter } from './google.js';
 import { createMockAdapter } from './mock.js';
 
-import { dedupePlaces } from '../../lib/places.js';
+import { resolvePlaces } from '../../lib/placeResolution.js';
 
 const raw = config.MAPS_PROVIDER === 'google'
   ? createGoogleAdapter({ apiKey: config.GOOGLE_MAPS_API_KEY })
   : createMockAdapter();
 
-// Every caller (AI tools and REST endpoints) gets de-duplicated places: one entry per location.
+// Every caller (AI tools and REST endpoints) gets RESOLVED places: duplicates merged, shops inside a
+// mall grouped under it, entrances kept as access points (see lib/placeResolution.js).
 export const maps = {
   ...raw,
-  async geocode(...a) { return dedupePlaces(await raw.geocode(...a)); },
-  async searchNearby(...a) { return dedupePlaces(await raw.searchNearby(...a)); },
+  /** Full resolution with the continue/ask decision: { status, selectedPlaceId, candidates, reason, stats } */
+  async resolve(text, near) { return resolvePlaces(await raw.geocode(text, near), text); },
+  async geocode(text, near) { return (await maps.resolve(text, near)).candidates; },
+  async searchNearby(...a) { return resolvePlaces(await raw.searchNearby(...a)).candidates; },
 };
 
 // Categories the app (and later the AI) is allowed to search for.

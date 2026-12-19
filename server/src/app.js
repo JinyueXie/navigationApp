@@ -2,7 +2,7 @@ import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import crypto from 'node:crypto';
-import rateLimit from 'express-rate-limit';
+import { limit } from './middleware/rateLimits.js';
 import pinoHttp from 'pino-http';
 import { config } from './config/index.js';
 import { api } from './routes/index.js';
@@ -25,7 +25,7 @@ export function createApp() {
   app.use('/api/vision', express.json({ limit: '6mb' })); // photos only; everything else stays small
   app.use('/api/voice', express.json({ limit: '3mb' }));  // short voice recordings
   app.use(express.json({ limit: '50kb' }));
-  app.use(rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false }));
+  app.use(limit('global'));             // per-IP flood guard; per-user cost tiers are on each route
 
   app.use('/api', api);
   app.use(notFoundHandler);

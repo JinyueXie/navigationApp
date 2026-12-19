@@ -2,24 +2,60 @@
 
 Base URL: `http://localhost:4000/api` · JSON only · body limit 50 KB
 
-## Authentication (assumption)
-Day-1 uses a **passwordless development login** that issues an opaque bearer token (32 random bytes; only the SHA-256 hash is stored). It is disabled when `NODE_ENV=production`. In production this would be swapped for an OIDC provider (e.g. Auth0/Cognito); the rest of the API only depends on `req.user`. All routes except `/health` and `/auth/dev-login` require `Authorization: Bearer <token>`. Every query filters by `user_id`, so users can only see or delete their own data.
+## Authentication
+Email + password accounts (scrypt-hashed), optional two-step verification (TOTP), one **session per device**.
+- **Access token**: opaque, 32 random bytes, valid 15 min (`ACCESS_TOKEN_TTL_MIN`), sent as `Authorization: Bearer <token>`.
+- **Refresh token**: opaque, valid 30 days (`REFRESH_TOKEN_TTL_DAYS`), **rotated on every use**. Browsers receive it only as an `HttpOnly; SameSite=Strict; Path=/api/auth` cookie (`hn_refresh`); native clients can send `X-Token-Delivery: body` to receive it in JSON. Replaying an already-rotated refresh token revokes that device (stolen-token detection).
+- Only SHA-256 hashes of tokens are stored. All routes except `/health` and the public `/auth/*` routes require a valid access token. An expired access token returns `401 TOKEN_EXPIRED`; the client calls `/auth/refresh` once and retries.
+- Authorization is server-side: every data query filters by `user_id`; `/admin/*` requires `role = 'admin'` (granted only by `npm run admin:grant`, never through the API). Admins cannot read trips, stops or preferences.
+- `POST /auth/dev-login` (passwordless) still exists for tests and quick demos and is **disabled when `NODE_ENV=production`**.
 
 ## Errors
 ```json
 { "error": { "code": "BAD_REQUEST", "message": "Invalid body", "details": { "fieldErrors": { "text": ["String must contain at least 2 character(s)"] } } }, "traceId": "…" }
 ```
-Codes: `BAD_REQUEST` 400 · `UNAUTHORIZED` 401 · `NOT_FOUND` 404 · `CONFLICT` 409 · `UPSTREAM_ERROR` 502 (maps provider failed) · `INTERNAL` 500. Rate limited: 300 req/min/IP overall, 60 maps calls/min/user, 10 logins/min/IP → 429.
+Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIRED` / `INVALID_CREDENTIALS` / `INVALID_MFA_CODE` / `REAUTH_REQUIRED` 401 · `ACCOUNT_DISABLED` / `EMAIL_NOT_VERIFIED` / `FORBIDDEN` 403 · `NOT_FOUND` 404 · `CONFLICT` / `REFRESH_RACE` 409 · `RATE_LIMITED` / `DAILY_QUOTA_EXCEEDED` / `TOO_MANY_ATTEMPTS` 429 · `UPSTREAM_ERROR` 502 · `INTERNAL` 500.
+
+**Rate limits by cost tier** (`server/src/middleware/rateLimits.js`); a 429 names the tier in `error.details.tier`:
+
+| Tier | Key | Per minute | Per day | Endpoints |
+|---|---|---|---|---|
+| global | IP | 300 | – | everything (flood guard) |
+| auth | IP | 20 | – | register, login, verify, resend, forgot/reset, dev-login, password change, MFA enable/disable |
+| login per account | email | 5 failures / 15 min | – | login (same for unknown emails, so no enumeration) |
+| standard | user | 120 | – | trips, preferences, /me, sessions, admin |
+| maps | user | 60 | 2,000 | places, routes (paid provider calls) |
+| ai | user | 20 | 300 | `/agent/plan` (model tokens) |
+| voice | user | 30 | 400 | `/voice/transcribe` |
+| vision | user | 10 | 60 | `/vision/sign` (most expensive per call) |
 
 ## Endpoints
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/health` | DB status, maps provider (and whether simulated), AI enabled |
-| POST | `/auth/dev-login` | `{email}` → `{user, token, expiresAt}` |
-| POST | `/auth/logout` | Revoke current session |
-| GET / PATCH / DELETE | `/me` | View, update privacy settings, or delete account and all data |
-| POST | `/places/geocode` | Resolve text to verified place candidates |
+| POST | `/auth/register` | `{email, password, displayName?}` → always `202` with the same message (no enumeration); sends a confirmation link |
+| POST | `/auth/verify-email` | `{token}` from the emailed link (single use, 24 h) |
+| POST | `/auth/resend-verification` | `{email}` → always `202` |
+| POST | `/auth/login` | `{email, password, mfaCode?, deviceLabel?}` → tokens, or `{mfaRequired: true}` |
+| POST | `/auth/refresh` | Refresh cookie (or `{refreshToken}`) → new access + rotated refresh token |
+| POST | `/auth/logout` | Revoke this device (works with the access token or the refresh cookie) |
+| POST | `/auth/password/forgot` | `{email}` → always `202`; emails a single-use link valid 30 min |
+| POST | `/auth/password/reset` | `{token, newPassword}` → sets password, **signs out every device** |
+| POST | `/auth/password/change` | `{currentPassword, newPassword}` → signs out every **other** device |
+| GET | `/auth/sessions` | Signed-in devices (label, sign-in method, network prefix, last active, `current`) |
+| DELETE | `/auth/sessions/:id` | Sign out one device (own sessions only) |
+| POST | `/auth/logout-all` | `{includeThisDevice?}` → sign out other devices |
+| POST | `/auth/mfa/setup` · `/auth/mfa/enable` · `/auth/mfa/disable` | TOTP setup (secret + `otpauth://` URI) → enable with a code (returns 10 one-time recovery codes once) → disable with password + code |
+| GET | `/auth/events` | The user's own recent security activity |
+| GET | `/auth/dev/outbox` | **Simulated** email inbox (dev/test only; 404 in production) |
+| POST | `/auth/dev-login` | Passwordless dev login (disabled in production) |
+| GET / PATCH / DELETE | `/me` | View, update privacy settings, or delete account and all data (`DELETE` needs `{password}` if the account has one) |
+| GET | `/admin/users?q=` | Admin: find accounts (no trip data) |
+| POST | `/admin/users/:id/status` | Admin: `{status: "disabled" \| "active", reason?}`; disabling revokes all sessions at once |
+| POST | `/admin/users/:id/revoke-sessions` | Admin: sign a user out everywhere |
+| GET | `/admin/security-events?userId=&type=` | Admin: security audit log |
+| POST | `/places/geocode` | Resolve text to verified navigation targets + a `resolution` decision (`unique` / `multiple` / `none`) |
 | POST | `/places/nearby` | Category search (allow-listed categories) near a point |
 | POST | `/routes` | Compute a multi-stop route + deadline feasibility (no save) |
 | POST | `/agent/plan` | AI planner: `{message, conversationId?, selectedPlaceId?, location?, utcOffsetMin}` → `clarify` / `proposed` / `fallback` |
@@ -39,11 +75,17 @@ POST /api/places/geocode
 ```
 ```json
 { "ambiguous": true, "provider": "mock",
+  "resolution": { "status": "multiple", "selectedPlaceId": null,
+                  "reason": "Several different places match: the user must choose.",
+                  "stats": { "raw": 5, "afterIdDedupe": 5, "afterMerge": 4, "grouped": 2, "targets": 2 } },
   "candidates": [
-    { "provider": "mock", "placeId": "mock-avalon-mall", "name": "Avalon Mall", "address": "48 Kenmount Rd, St. John's, NL", "lat": 47.5617, "lng": -52.751, "source": "simulated" },
-    { "provider": "mock", "placeId": "mock-village-mall", "name": "Village Shopping Centre", "...": "…" } ] }
+    { "placeId": "mock-avalon-mall", "name": "Avalon Mall", "address": "48 Kenmount Rd, St. John's, NL", "lat": 47.5617, "lng": -52.751, "source": "simulated",
+      "mergedFrom": ["mock-avalon-mall-listing2"], "aliases": ["Avalon Mall Shopping Centre (simulated)"],
+      "within": [ { "placeId": "mock-avalon-food-court", "name": "Avalon Mall Food Court (simulated)" } ],
+      "accessPoints": [ { "placeId": "mock-avalon-north-entrance", "name": "Avalon Mall North Entrance (simulated)" } ] },
+    { "placeId": "mock-village-mall", "name": "Village Shopping Centre", "...": "…" } ] }
 ```
-`ambiguous: true` ⇒ the client must ask the user to choose. Zero candidates ⇒ "no verified match". Nothing is ever guessed.
+The provider returned 5 records; the server merged a duplicate listing, grouped the food court inside the mall, kept the entrance as a separate target, and left **2 real destinations**, so the user must choose. `unique` ⇒ continue with `selectedPlaceId`. `none` ⇒ "no verified match". Nothing is ever guessed. See `server/src/lib/placeResolution.js`.
 
 ### POST /routes
 _Values below are illustrative._

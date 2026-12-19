@@ -14,6 +14,7 @@ import { checkFeasibility } from '../services/planning.js';
 import { localTimeToIso, isoToLocalLabel } from '../lib/time.js';
 import { chooseStops, constraintReport, isOpenAt } from '../services/constraints.js';
 import { searchNotes } from '../services/retrieval.js';
+import { resolvePlaces } from '../lib/placeResolution.js';
 
 export const OBJECTIVES = ['fastest', 'fewest_stops', 'lowest_energy', 'accessible', 'scenic'];
 export const FUEL_TYPES = ['regular', 'midgrade', 'premium', 'diesel', 'e85', 'lpg'];
@@ -122,17 +123,34 @@ function routeSummary({ route, feasibility }, ctx) {
 // ---------------------------------------------------------------------------
 export const tools = {
   geocode_place: {
-    description: 'Find verified places matching a name or address (e.g. "Avalon Mall", "the mall", "123 Water St"). Returns candidates with placeIds. If more than one plausible candidate is returned, ask the user to choose.',
+    description: 'Find verified places matching a name or address (e.g. "Avalon Mall", "the mall", "123 Water St"). The server de-duplicates and resolves results: if resolution is "unique", use selectedPlaceId; if "multiple", ask the user to choose; if "none", say so and never invent a place.',
     parameters: {
       type: 'object', additionalProperties: false, required: ['query'],
       properties: { query: { type: 'string', description: 'Place name or address, as the user said it' } },
     },
     schema: z.object({ query: z.string().trim().min(2).max(200) }),
     async run({ query }, ctx) {
-      const found = validPlaces(await ctx.maps.geocode(query, ctx.places.get('current_location')));
-      found.forEach((p) => ctx.places.set(p.placeId, p));
-      ctx.lastAmbiguous = found.length > 1 ? found.map((p) => p.placeId) : null;
-      return { candidates: found.map((p) => publicPlace(p)), count: found.length, ambiguous: found.length > 1 };
+      // Deterministic place resolution (dedupe, merge, group, decide) - the model does not decide this.
+      const r = resolvePlaces(validPlaces(await ctx.maps.geocode(query, ctx.places.get('current_location'))), query);
+      const found = r.candidates;
+      found.forEach((p) => {
+        ctx.places.set(p.placeId, p);
+        [...(p.accessPoints ?? []), ...(p.within ?? [])].forEach((c) => ctx.places.set(c.placeId, { ...p, ...c, within: undefined, accessPoints: undefined }));
+      });
+      const ambiguous = r.status === 'multiple';
+      ctx.lastAmbiguous = ambiguous ? found.map((p) => p.placeId) : null;
+      return {
+        candidates: found.map((p) => publicPlace(p, {
+          ...(p.accessPoints ? { accessPoints: p.accessPoints.map((a) => ({ placeId: a.placeId, name: untrusted(a.name, 80) })) } : {}),
+          ...(p.within ? { placesInside: p.within.length } : {}),
+        })),
+        count: found.length,
+        resolution: r.status,             // none | unique | multiple
+        selectedPlaceId: r.selectedPlaceId, // set when the server is confident there is ONE target
+        ambiguous,
+        note: ambiguous ? 'Several different navigation targets: ask the user to choose (ask_clarification with optionPlaceIds).'
+          : r.status === 'unique' && found.length > 1 ? 'Use selectedPlaceId; the others are only alternatives.' : undefined,
+      };
     },
   },
 

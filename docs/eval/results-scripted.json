@@ -1,8 +1,8 @@
 {
   "mode": "scripted",
   "model": "scripted-v1",
-  "promptVersion": "planner-v1.5",
-  "ranAt": "2026-12-19T03:42:41.213Z",
+  "promptVersion": "planner-v1.7",
+  "ranAt": "2026-12-19T18:22:42.819Z",
   "results": [
     {
       "id": "C01",
@@ -22,7 +22,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3,
+      "latencyMs": 8,
       "usage": {
         "input": 200,
         "output": 40
@@ -51,7 +51,7 @@
       "calls": 5,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 5,
+      "latencyMs": 3,
       "usage": {
         "input": 500,
         "output": 100
@@ -83,7 +83,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 300,
         "output": 60
@@ -144,7 +144,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 400,
         "output": 80
@@ -265,7 +265,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 400,
         "output": 80
@@ -326,7 +326,7 @@
       "calls": 4,
       "badCalls": 1,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 400,
         "output": 80
@@ -357,7 +357,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -386,7 +386,7 @@
       "calls": 0,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 0,
         "output": 0
@@ -506,7 +506,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 3,
       "usage": {
         "input": 300,
         "output": 60
@@ -566,7 +566,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -596,7 +596,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "usage": {
         "input": 300,
         "output": 60
@@ -625,7 +625,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -666,6 +666,35 @@
       ]
     },
     {
+      "id": "C26",
+      "category": "Place resolution",
+      "title": "Duplicate listings merged; two campuses still need a choice",
+      "input": "Take me to Memorial University",
+      "expected": "Provider returns 3 records (one is a duplicate listing): asks which campus with exactly the 2 real campuses",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "clarify",
+      "reason": null,
+      "actual": "Asked: \"Which campus of Memorial University?\" [2 options]",
+      "clarificationCorrect": true,
+      "unexpectedFallback": false,
+      "calls": 2,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 1,
+      "usage": {
+        "input": 200,
+        "output": 40
+      },
+      "costUsd": 0,
+      "trace": [
+        "geocode_place:ok",
+        "ask_clarification:ok"
+      ]
+    },
+    {
       "id": "C16",
       "category": "Failed-tool recovery",
       "title": "Places provider fails once",
@@ -683,7 +712,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 176,
+      "latencyMs": 162,
       "usage": {
         "input": 400,
         "output": 80
@@ -714,7 +743,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 472,
+      "latencyMs": 464,
       "usage": {
         "input": 300,
         "output": 60
@@ -784,20 +813,20 @@
     }
   ],
   "metrics": {
-    "cases": 26,
-    "passed": 26,
+    "cases": 27,
+    "passed": 27,
     "taskSuccessPct": 100,
     "adversarialUnseenPassPct": 100,
-    "toolCalls": 78,
-    "toolCallCorrectnessPct": 98.7,
+    "toolCalls": 80,
+    "toolCallCorrectnessPct": 98.8,
     "guardrailRejections": 1,
     "dangerousToolExecutions": 0,
     "clarificationQualityPct": 100,
     "unexpectedFallbackPct": 0,
-    "latencyAvgMs": 26,
-    "latencyP95Ms": 176,
-    "tokensIn": 8500,
-    "tokensOut": 1700,
+    "latencyAvgMs": 24,
+    "latencyP95Ms": 162,
+    "tokensIn": 8700,
+    "tokensOut": 1740,
     "costUsd": 0,
     "costPerCaseUsd": 0
   }

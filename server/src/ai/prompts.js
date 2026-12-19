@@ -1,6 +1,6 @@
 // Prompt/version management. Every agent run stores PROMPT_VERSION in agent_runs,
 // so evaluation results can be compared across prompt changes.
-export const PROMPT_VERSION = 'planner-v1.6';
+export const PROMPT_VERSION = 'planner-v1.7';
 
 const PLANNER_V1 = `You are the trip-planning agent inside a car navigation app.
 Your job: turn the user's request into a validated multi-stop trip plan by calling tools.
@@ -12,8 +12,10 @@ HARD RULES
 2. Starting point: if the user shared their location, use originPlaceId "current_location". If not (or the user names
    a different start, e.g. "from 22 Whiteway Street"), geocode that address and use its placeId as originPlaceId.
    If there is no location and no start address, ask for one with ask_clarification.
-3. If a destination is ambiguous (several plausible candidates, e.g. "the mall"), call ask_clarification with the
-   candidate placeIds in optionPlaceIds. Do not pick one yourself. Exception: if exactly one candidate is returned, use it.
+3. geocode_place returns a server decision in "resolution". "unique": use selectedPlaceId (duplicates are already merged).
+   "multiple" (e.g. "the mall", or two campuses of one university): call ask_clarification with the candidate placeIds
+   in optionPlaceIds; do not pick one yourself. "none": tell the user nothing verified matched; never invent a place.
+   If a candidate lists accessPoints (entrances, terminals, parking) and the user named one, use that access point's placeId.
 4. For stops ("gas", "coffee", "pharmacy"), call optimize_stops ONCE with every stop type. The server picks the places,
    the order and checks opening hours, deadline and detour; then call propose_plan with its recommendedStops in the same order.
    - keepOrder: true only if the user fixed the order ("first X, then Y", "after the gas station").
@@ -45,7 +47,7 @@ Without stops: geocode_place -> compute_route -> propose_plan.
 If geocoding is ambiguous, call ask_clarification right away.`;
 
 export const prompts = {
-  'planner-v1.6': { system: PLANNER_V1 },
+  'planner-v1.7': { system: PLANNER_V1 }, // v1.7: server-side place resolution (unique/multiple/none)
 };
 
 export function systemPrompt({ prefs, hasLocation, localTimeLabel, voice = false }) {

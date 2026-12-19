@@ -25,6 +25,17 @@ const PLACES = [
   { placeId: 'mock-pharmacy', name: 'Kenmount Pharmacy (simulated)', address: 'Kenmount Rd, St. John\'s, NL', lat: 47.5605, lng: -52.7550, types: ['pharmacy'], openingHours: daily('09:00', '21:00') },
   { placeId: 'mock-pharmacy-24h', name: 'Topsail 24h Pharmacy (simulated)', address: 'Topsail Rd, St. John\'s, NL', lat: 47.5450, lng: -52.7480, types: ['pharmacy'], openingHours: ALWAYS },
   { placeId: 'mock-ev-charger', name: 'Kenmount EV Charging (simulated)', address: 'Kenmount Rd, St. John\'s, NL', lat: 47.5598, lng: -52.7600, types: ['electric_vehicle_charging_station'], openingHours: ALWAYS, evConnectors: ['ccs', 'j1772'] },
+  // --- Place-resolution demo data (simulated). Real providers return messy lists like this. ---
+  // Duplicate listing of the same mall (different name/id, same street address) -> merged
+  { placeId: 'mock-avalon-mall-listing2', name: 'Avalon Mall Shopping Centre (simulated)', address: '48 Kenmount Road, St. John\'s, NL', lat: 47.5619, lng: -52.7513, types: ['shopping_mall'], openingHours: daily('10:00', '21:00') },
+  // A business inside the mall -> grouped under the mall ("within"), not offered as a separate destination
+  { placeId: 'mock-avalon-food-court', name: 'Avalon Mall Food Court (simulated)', address: '48 Kenmount Rd, St. John\'s, NL', lat: 47.5616, lng: -52.7512, types: ['restaurant'], openingHours: daily('10:00', '21:00') },
+  // An entrance -> kept as a distinct navigation target ("accessPoints") of the mall
+  { placeId: 'mock-avalon-north-entrance', name: 'Avalon Mall North Entrance (simulated)', address: 'Kenmount Rd, St. John\'s, NL', lat: 47.5631, lng: -52.7507, types: ['entrance'] },
+  // One university listed twice (merged) + a different campus (kept separate -> user must choose)
+  { placeId: 'mock-mun-main', name: 'Memorial University (simulated)', address: '230 Elizabeth Ave, St. John\'s, NL', lat: 47.5737, lng: -52.7329, types: ['university'] },
+  { placeId: 'mock-mun-main-dup', name: 'Memorial University of Newfoundland (simulated)', address: '230 Elizabeth Avenue, St. John\'s, NL A1C 5S7', lat: 47.5741, lng: -52.7334, types: ['university'] },
+  { placeId: 'mock-mun-signal-hill', name: 'Memorial University Signal Hill Campus (simulated)', address: '100 Signal Hill Rd, St. John\'s, NL', lat: 47.5690, lng: -52.6960, types: ['university'] },
 ];
 
 const AVG_SPEED_MS = 40_000 / 3600; // 40 km/h urban average

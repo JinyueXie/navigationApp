@@ -132,3 +132,20 @@ header .status { margin-left: auto; color: #666; font-size: 13px; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 .driving-banner { background: #e8eefc; border-radius: 8px; padding: 8px; font-size: 13px; }
 button.big { font-size: 18px; padding: 14px; min-height: 52px; }
+
+/* auth + security */
+.login-wrap { min-height: 100vh; }
+.login input { padding: 8px; border: 1px solid #c9c9c4; border-radius: 6px; font: inherit; }
+.login-links { display: flex; justify-content: space-between; }
+.dev-tools { margin-top: 12px; font-size: 13px; color: #555; }
+.dev-tools > button { margin: 6px 0; width: 100%; }
+.outbox .mail { border-top: 1px solid #eee; padding: 6px 0; }
+.outbox .mail p { margin: 2px 0; }
+.security section { margin-bottom: 24px; }
+.inline-form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.inline-form input { padding: 6px 8px; border: 1px solid #c9c9c4; border-radius: 6px; font: inherit; min-width: 200px; }
+.inline-form button.danger { margin-top: 0; }
+code.secret { font-size: 16px; letter-spacing: .05em; background: #f4f4f1; padding: 4px 8px; border-radius: 4px; }
+tr.selected { background: #f1f5fe; }
+.candidates button.best { border-color: #1a57d6; }
+.candidates button.access-point { margin-left: 16px; width: calc(100% - 16px); font-size: 13px; }

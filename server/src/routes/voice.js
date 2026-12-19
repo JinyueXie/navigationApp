@@ -1,7 +1,7 @@
 // POST /api/voice/transcribe — speech to text for the voice agent (capability C).
 // Audio (16 kHz mono WAV recorded in the browser) is sent to the transcription model and NOT stored or logged.
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import { limit } from '../middleware/rateLimits.js';
 import { z } from 'zod';
 import { config } from '../config/index.js';
 import { validate } from '../middleware/validate.js';
@@ -17,7 +17,7 @@ const defaultTranscriber = config.OPENAI_API_KEY
 
 export function voiceRouter({ transcriber = defaultTranscriber } = {}) {
   const r = Router();
-  const limiter = rateLimit({ windowMs: 60_000, limit: 30, keyGenerator: (req) => req.user.id, standardHeaders: 'draft-7', legacyHeaders: false });
+  const limiter = limit('voice'); // per-user per-minute + daily quota (see middleware/rateLimits.js)
 
   r.get('/status', (_req, res) => res.json({ transcription: Boolean(transcriber), model: transcriber?.model ?? null }));
 

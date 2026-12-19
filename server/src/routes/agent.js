@@ -2,7 +2,7 @@
 //   POST /api/agent/plan     user text (or a tapped option) -> clarify | proposed | fallback
 //   POST /api/agent/confirm  user presses Confirm -> trip is saved (the ONLY way the agent's plan is saved)
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import { limit } from '../middleware/rateLimits.js';
 import { z } from 'zod';
 import { query } from '../db/pool.js';
 import { config } from '../config/index.js';
@@ -28,7 +28,7 @@ export function agentRouter({ model = defaultModel } = {}) {
   const r = Router();
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
   // AI calls cost money: tighter per-user limit.
-  const aiLimiter = rateLimit({ windowMs: 60_000, limit: 20, keyGenerator: (req) => req.user.id, standardHeaders: 'draft-7', legacyHeaders: false });
+  const aiLimiter = limit('ai'); // per-user per-minute + daily quota (see middleware/rateLimits.js)
 
   r.post('/plan', aiLimiter, validate({ body: z.object({
     message: z.string().trim().max(1000).default(''),

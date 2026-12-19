@@ -1,7 +1,7 @@
 // POST /api/vision/sign — read a photo of a sign / road notice / entrance (capability G).
 // The image is processed in memory and NOT stored or logged.
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import { limit } from '../middleware/rateLimits.js';
 import { z } from 'zod';
 import { config } from '../config/index.js';
 import { validate } from '../middleware/validate.js';
@@ -17,7 +17,7 @@ const MAX_IMAGE_CHARS = 5_500_000; // ~4 MB image as base64
 
 export function visionRouter({ vision = defaultVision } = {}) {
   const r = Router();
-  const limiter = rateLimit({ windowMs: 60_000, limit: 10, keyGenerator: (req) => req.user.id, standardHeaders: 'draft-7', legacyHeaders: false });
+  const limiter = limit('vision'); // per-user per-minute + daily quota (see middleware/rateLimits.js)
 
   r.post('/sign', limiter, validate({ body: z.object({
     image: z.string().max(MAX_IMAGE_CHARS).regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/, 'Expected a JPEG, PNG or WebP image'),

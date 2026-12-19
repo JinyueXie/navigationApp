@@ -14,9 +14,11 @@ Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (ve
 | Multi-stop route, distance, ETA, map | — (baseline) | `routes/index.js`, `MapView.jsx` |
 | **A. AI trip-planning agent**: strict schemas, tool allow-list, zod validation, bounded retries, failed-tool recovery, confirm-before-save | **Ambiguous request**, **Mid-trip change** | `server/src/ai/` |
 | **B. Constraints & optimization**: must/prefer, deadline, max detour, opening hours, fuel type, accessible parking, stop-order optimization, objectives, "Why this route" checklist | **Constraint conflict** | `constraints.js`, `tools.js` `optimize_stops` |
-| **J. Security**: untrusted-data tagging, no dangerous tools, output validation, least-privilege DB, rate limits | **Untrusted place content** | `tools.js`, `docs/SECURITY.md` |
+| **Place resolution**: provider results standardized, de-duplicated by id, duplicate listings merged, shops grouped inside a mall, entrances/campuses kept as separate targets; server decides *continue* vs *ask the user* | **Ambiguous request** | `lib/placeResolution.js`, `PlaceSearch.jsx` |
+| **J. Security**: untrusted-data tagging, no dangerous tools, output validation, least-privilege DB, **rate limits and daily quotas by cost tier** (AI, voice, vision, maps) | **Untrusted place content** | `tools.js`, `middleware/rateLimits.js`, `docs/SECURITY.md` |
+| **Accounts & auth**: email + password (scrypt), email confirmation, 15-min access + rotating refresh tokens (HttpOnly cookie) with stolen-token detection, multi-device sign-out, password reset, lockout + anti-enumeration, optional TOTP two-step + recovery codes, admin disable/sign-out, security audit log | — (security) | `services/authService.js`, `routes/auth.js`, `routes/admin.js`, `Login.jsx`, `Security.jsx`, `Admin.jsx` |
 | AI timeout / error / provider outage → manual fallback, input kept | **Provider/model outage** | `orchestrator.js`, `AgentPanel.jsx` |
-| **I. Evaluation suite**: 26 cases (incl. adversarial and unseen), scripted + real-model runs, metrics, CI regression | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
+| **I. Evaluation suite**: 27 cases (incl. adversarial and unseen), scripted + real-model runs, metrics, CI regression | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
 | Live navigation: GPS or simulated drive, off-route detection (with jitter guard), reroute, ETA refresh, arrival | — (baseline) | `navigation.js`, `NavigationPanel.jsx` |
 | **D. Preferences**: explicit only; inspect, edit, delete; applied and shown by the planner | **Personalization control** | `Preferences.jsx`, `routes/agent.js` |
 | **F. Disruptions**: closure / congestion ahead detected during navigation, impact vs bypass, recommendation with source (simulated/user/provider), user confirms reroute | **Disruption and uncertainty** | `disruptions.js`, `NavigationPanel.jsx` |
@@ -46,6 +48,8 @@ cp server/.env.example server/.env   # same APP_DB_PASSWORD in DATABASE_URL; add
 
 # 2. Database: schema, least-privilege role and demo seed are applied on first start
 docker compose up -d db
+#    Database created before the auth update? Apply the v2 auth tables once (safe to re-run):
+#    docker compose exec -T db psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 < db/init/004_auth_security.sql
 
 # 3. API  -> http://localhost:4000/api/health
 cd server && npm install && npm run dev
@@ -53,15 +57,15 @@ cd server && npm install && npm run dev
 # 4. Web app (new terminal) -> http://localhost:5173
 cd client && npm install && npm run dev
 ```
-Sign in with any email (dev login). Docker's database is mapped to port **5433** so it doesn't clash with a locally installed PostgreSQL. Reset the database with `docker compose down -v && docker compose up -d db`.
+Create an account (email + password of 12+ characters). There is no mail provider, so confirmation and reset emails appear in the **simulated inbox** under *Developer tools* on the sign-in page; the same panel has a passwordless *quick demo sign-in*. For two-step verification set `AUTH_SECRET_KEY` in `server/.env` (see `.env.example`). To make an account admin: `cd server && npm run admin:grant -- you@example.com`. Docker's database is mapped to port **5433** so it doesn't clash with a locally installed PostgreSQL. Reset the database with `docker compose down -v && docker compose up -d db`.
 
 Without an OpenAI key the app runs in manual mode, which is also the AI fallback. For **real places and traffic-aware routes** set `MAPS_PROVIDER=google` and `GOOGLE_MAPS_API_KEY` (enable Places API (New) + Routes API), then check it with `npm run maps:check`. With `MAPS_PROVIDER=mock`, every place and route is **simulated** and labelled that way in the UI.
 
 ## Tests and evaluation
 ```bash
 cd server
-npm test               # 125 tests: unit (planning, geo, navigation), orchestrator scenarios, API + real PostgreSQL, eval gate
-npm run eval           # 26 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
+npm test               # 168 tests: unit (planning, geo, navigation, place resolution, auth crypto), orchestrator scenarios, API + auth + real PostgreSQL, eval gate
+npm run eval           # 27 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
 npm run eval:openai    # same cases with the real model (a few cents) -> adds a column to docs/EVAL_RESULTS.md
 npm run ai:smoke       # one real-model run with the full trace (simulated maps)
 npm run maps:check     # checks the configured maps provider (geocode, nearby, route)
@@ -75,13 +79,13 @@ Integration tests need the database and `DATABASE_URL`. GitHub Actions runs ever
 - `MOCK_FLAKY=nearby` → first call fails, the agent's bounded retry recovers
 
 ## Mocked / simulated components
-- **Maps (`MAPS_PROVIDER=mock`)**: 7 demo places in St. John's, NL with approximate coordinates. Route time = straight line × 1.3 at 40 km/h. **No live traffic.** One café deliberately contains a prompt-injection string for the security demo.
+- **Maps (`MAPS_PROVIDER=mock`)**: demo places in St. John's, NL with approximate coordinates, including deliberately messy records for the place-resolution demo (a duplicate mall listing, a food court inside the mall, a mall entrance, a university listed twice plus a second campus). Route time = straight line × 1.3 at 40 km/h. **No live traffic.** One café deliberately contains a prompt-injection string for the security demo.
 - **Simulated drive**: moves along the route about 120 m per second; "Go off route" shifts the position about 450 m; "Slow traffic" reports 30% slower progress; "Road closure / Congestion ahead" places a **simulated** event 700 m ahead.
 - **ETA range model**: fitted on a simulated dataset (seed 42, 5,000 trips), labelled as a prototype in the UI.
 - **Disruption feed**: simulated and user-reported events only; no verified incident feed.
 - **Voice** needs a microphone and permission; with `OPENAI_API_KEY` it uses OpenAI transcription (`OPENAI_TRANSCRIBE_MODEL`, default `gpt-4o-mini-transcribe`), otherwise Chrome/Edge's built-in recognizer. Headphones help barge-in (no echo).
 - **Local notes** (`server/knowledge/notes.json`): demo content written for this assessment, not verified on site; one note contains a planted prompt injection for testing.
-- **Dev login**: passwordless, disabled in production.
+- **Email**: simulated in-memory inbox (dev only). **Dev login**: passwordless, disabled in production.
 - Not claimed: live traffic, predictive accuracy, safety certification or production readiness.
 
 ## Project layout

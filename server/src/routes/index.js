@@ -1,11 +1,16 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { query } from '../db/pool.js';
 import { config } from '../config/index.js';
 import { maps } from '../adapters/maps/index.js';
 import { model } from '../ai/modelAdapter.js';
-import { requireAuth, issueSession } from '../middleware/auth.js';
+import { requireAuth } from '../middleware/auth.js';
+import { limit } from '../middleware/rateLimits.js';
+import { verifyPassword } from '../lib/authCrypto.js';
+import { publicUser } from '../services/authService.js';
+import { logSecurityEvent } from '../services/securityEvents.js';
+import { authRouter } from './auth.js';
+import { adminRouter } from './admin.js';
 import { validate } from '../middleware/validate.js';
 import { idempotent } from '../middleware/idempotency.js';
 import { AppError } from '../lib/errors.js';
@@ -31,29 +36,14 @@ api.get('/health', wrap(async (_req, res) => {
   });
 }));
 
-// ---------- auth (dev) ----------
-const loginLimiter = rateLimit({ windowMs: 60_000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false });
-
-api.post('/auth/dev-login', loginLimiter,
-  validate({ body: z.object({ email: z.string().email().max(254), displayName: z.string().max(80).optional() }) }),
-  wrap(async (req, res) => {
-    if (config.NODE_ENV === 'production') throw new AppError(403, 'DISABLED', 'Dev login is disabled in production');
-    const { rows: [user] } = await query(
-      `INSERT INTO users (email, display_name) VALUES ($1, $2)
-       ON CONFLICT (email) DO UPDATE SET email = EXCLUDED.email RETURNING id, email, display_name`,
-      [req.body.email, req.body.displayName ?? null],
-    );
-    res.status(201).json({ user, ...(await issueSession(user.id)) });
-  }));
+// ---------- auth (public part handles its own rate limits; private part calls requireAuth) ----------
+api.use('/auth', authRouter());
 
 api.use(requireAuth); // ----- everything below requires a valid session -----
+api.use(limit('standard')); // cheap endpoints: 120/min/user; costly groups add their own tier below
+api.use('/admin', adminRouter());
 
-api.post('/auth/logout', wrap(async (req, res) => {
-  await query('UPDATE sessions SET revoked_at = now() WHERE token_hash = $1', [req.tokenHash]);
-  res.status(204).end();
-}));
-
-api.get('/me', (req, res) => res.json({ user: req.user }));
+api.get('/me', (req, res) => res.json({ user: publicUser(req.user) }));
 
 api.patch('/me', validate({ body: z.object({
   saveHistory: z.boolean().optional(),
@@ -69,7 +59,13 @@ api.patch('/me', validate({ body: z.object({
 }));
 
 // Right to erasure: deletes the user and (by cascade) all sessions, trips, stops, preferences.
-api.delete('/me', wrap(async (req, res) => {
+// Re-authentication: accounts with a password must confirm it, so a stolen access token alone cannot erase the account.
+api.delete('/me', validate({ body: z.object({ password: z.string().max(128).optional() }).default({}) }), wrap(async (req, res) => {
+  const { rows: [u] } = await query('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+  if (u?.password_hash && !(await verifyPassword(req.body.password ?? '', u.password_hash))) {
+    throw new AppError(401, 'REAUTH_REQUIRED', 'Enter your password to delete your account.');
+  }
+  await logSecurityEvent({ type: 'account_deleted', userId: req.user.id, req });
   await query('DELETE FROM users WHERE id = $1', [req.user.id]);
   res.status(204).end();
 }));
@@ -80,13 +76,14 @@ api.use('/vision', visionRouter());
 api.use('/voice', voiceRouter());
 
 // ---------- places & routing ----------
-const mapsLimiter = rateLimit({ windowMs: 60_000, limit: 60, keyGenerator: (req) => req.user.id, standardHeaders: 'draft-7', legacyHeaders: false });
+const mapsLimiter = limit('maps'); // paid provider calls: 60/min and 2000/day per user
 
 api.post('/places/geocode', mapsLimiter, validate({ body: GeocodeBody }), wrap(async (req, res) => {
-  const candidates = await maps.geocode(req.body.text, req.body.near);
+  const r = await maps.resolve(req.body.text, req.body.near);
   res.json({
-    candidates,
-    ambiguous: candidates.length > 1,   // UI must ask the user to choose; never auto-pick
+    candidates: r.candidates,
+    ambiguous: r.status === 'multiple',   // UI must ask the user to choose; never auto-pick
+    resolution: { status: r.status, selectedPlaceId: r.selectedPlaceId, reason: r.reason, stats: r.stats },
     provider: maps.name,
   });
 }));

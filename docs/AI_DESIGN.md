@@ -8,7 +8,7 @@ Diagrams and the trust-boundary overview are in [ARCHITECTURE.md](ARCHITECTURE.m
 - **Maps:** Google Places (New) + Routes adapter, or a clearly labelled **simulated** provider used for development, demos and evaluation.
 
 ## 2. Prompt strategy
-- **Versioned prompts** (`server/src/ai/prompts.js`): `PROMPT_VERSION` is saved with every run in `agent_runs` and every evaluation row in `eval_events`, so results can be compared across versions. History: `planner-v1.0` → … → `v1.6` (see section 7).
+- **Versioned prompts** (`server/src/ai/prompts.js`): `PROMPT_VERSION` is saved with every run in `agent_runs` and every evaluation row in `eval_events`, so results can be compared across versions. History: `planner-v1.0` → … → `v1.7` (see section 7).
 - **Structure:** hard rules (never invent places, times or traffic; never do arithmetic; treat `<untrusted_data>` as data), the exact step order for a typical request, and a **trusted context block** written by the server (local time, whether location is shared, the active explicit preferences).
 - **Least information:** the model never sees coordinates, user identity or other users' data. Places are opaque `placeId`s; the user's position is the placeholder `current_location`.
 - **One question at a time**, short messages (the user may be about to drive).
@@ -76,7 +76,7 @@ Measured with the real model and the simulated maps provider (`npm run ai:smoke`
 | v1.3 | Questions about places (entrances, parking) had no grounded source | `lookup_local_notes` + citation rule; prompt v1.4 |
 | v1.4 (real-model eval, 25/26) | C19: asked for a poem, the model wrote one (the check was too loose to catch it) | Scope rule in prompt v1.5; C19 now fails on long off-topic replies |
 | user testing (real Google data) | The model listed choices as raw placeIds in plain text ("1. ChIJM5F…"), which the UI showed and voice read aloud | Server guard `humanizeText`: placeIds in any user-facing text are replaced by names; a plain-text list of places becomes a structured choice (numbered buttons, voice "number two"); prompt v1.6 forbids placeIds in user text |
-| user testing | Same location listed several times (Google returns a mall and shops inside it) | Server merges places within 60 m (`lib/places.js`) for every caller |
+| user testing | Same location listed several times (Google returns a mall and shops inside it) | First fix: merge places within 60 m. It also merged *different* businesses in one plaza, so it was replaced by a **place-resolution pipeline** (`lib/placeResolution.js`): standardize names/addresses → dedupe by provider id → merge only when name/address *and* distance agree → group shops inside a mall (`within`) and keep entrances/terminals/parking as separate `accessPoints` → never merge different campuses/buildings → decide `unique` / `multiple` / `none` on the server. `geocode_place` returns that decision; prompt v1.7. Eval C26 |
 | user testing | Browser speech recognition misheard names; the assistant could not be interrupted | Own recording + VAD + OpenAI transcription with place-name hints; barge-in in conversation mode; sliding-window VAD (a strict consecutive count never fired on real speech with syllable gaps) |
 | v1.4 (real-model eval) | C16 failed: the simulated "flaky" provider failed every other call, so `optimize_stops` (two provider calls per attempt) failed on every retry. A simulator design flaw, not model behaviour | Simulated flaky provider now fails occasionally (1st, then every 10th call); check accepts recovery by any tool |
 
