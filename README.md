@@ -67,6 +67,8 @@ docs/               ARCHITECTURE.md · DATABASE.md · API.md
 ## Mocked / simulated components
 - `MAPS_PROVIDER=mock`: places around St. John's, NL with approximate coordinates; route time = straight line × 1.3 at 40 km/h; **no live traffic**.
 - Dev login is passwordless and disabled in production.
-
+ 
 ## AI coding tools used
-_List the tools you used here (e.g. ChatGPT, Claude, Copilot) and what you used them for._
+- **Claude**: Used for initial boilerplate scaffolding (Express/TypeScript handlers, test templates), edge-case brainstorming, and documentation drafting.
+- **Human ownership & verification**: Designed the system boundaries, PostgreSQL schema, and deterministic validation/fallback logic; reviewed all diffs; verified CI/tests pass; audited for secrets (no `.env` committed) and prompt-injection/tool-execution guardrails.
+
