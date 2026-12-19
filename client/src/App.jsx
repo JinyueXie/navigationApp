@@ -1,3 +1,4 @@
+import { Logo } from './components/Logo.jsx';
 import { useEffect, useState } from 'react';
 import { api, setToken, refreshSession } from './lib/api.js';
 import { useGeolocation } from './hooks/useGeolocation.js';
@@ -37,7 +38,7 @@ export default function App() {
   return (
     <div className="app">
       <header>
-        <h1>Hariat Navigator</h1>
+        <h1 className="brand"><Logo size={26} />Hariat Navigator</h1>
         <nav>
           <button className={tab === 'plan' ? 'active' : ''} onClick={() => setTab('plan')}>Plan</button>
           <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>History &amp; privacy</button>

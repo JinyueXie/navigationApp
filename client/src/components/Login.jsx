@@ -1,3 +1,4 @@
+import { Logo, RouteArt } from './Logo.jsx';
 import { useEffect, useState } from 'react';
 import { api, setToken } from '../lib/api.js';
 
@@ -69,8 +70,15 @@ export function Login({ onLogin }) {
 
   return (
     <div className="login-wrap">
+      <aside className="login-hero">
+        <h1 className="brand"><Logo size={32} />Hariat Navigator</h1>
+        <p className="hero-title">Plan smarter.<br /><span className="hl">Adapt live.</span></p>
+        <p className="tagline">AI trip planning and live navigation for St. John's, NL.</p>
+        <RouteArt />
+      </aside>
+      <div className="login-side">
       <form className="login" onSubmit={{ signin: signIn, register, forgot, reset, unverified: signIn }[mode]}>
-        <h1>Hariat Navigator</h1>
+        <p className="form-title">{{ signin: 'Welcome back', register: 'Create your account', forgot: 'Reset your password', reset: 'Choose a new password', unverified: 'Confirm your email' }[mode]}</p>
         {mode === 'signin' && <>
           {emailInput}{pwInput('Password', 'current-password')}
           {needMfa && <input inputMode="numeric" placeholder="6-digit code or recovery code" autoComplete="one-time-code" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} autoFocus required />}
@@ -112,6 +120,7 @@ export function Login({ onLogin }) {
           </details>
         )}
       </form>
+      </div>
     </div>
   );
 }
