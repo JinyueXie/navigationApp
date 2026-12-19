@@ -64,6 +64,13 @@ export function TripPlanner({ geo, simulated }) {
     finally { setBusy(false); }
   }
 
+  // Voice "yes, start navigation": the same action as the Start navigation button, for the AI-proposed route.
+  function startAiNavigation() {
+    if (navigating || !aiPreview?.route) return false;
+    setNavigating({ stops: aiPreview.stops, route: aiPreview.route, arriveBy: aiPreview.arriveBy ?? null });
+    return true;
+  }
+
   // "Edit manually": copy the AI plan into the manual form (the user stays in control).
   function loadPlan(p) {
     const toRef = (x) => ({ ...(x.placeId && x.placeId !== 'current_location' ? { placeId: x.placeId } : {}), label: x.label, address: x.address, lat: x.lat, lng: x.lng, source: x.source, ...(x.category ? { category: x.category, dwellMin: x.dwellMin } : {}) });
@@ -84,7 +91,7 @@ export function TripPlanner({ geo, simulated }) {
         ) : activeRoute && (
           <button className="primary start-nav" onClick={() => setNavigating(activeRoute)}>▶ Start navigation</button>
         )}
-        <AgentPanel location={geo.position} onPreview={setAiPreview} onUseManually={loadPlan} driving={Boolean(navigating && navView)} />
+        <AgentPanel location={geo.position} onPreview={setAiPreview} onUseManually={loadPlan} onStartNavigation={startAiNavigation} driving={Boolean(navigating && navView)} />
         <SignCheck location={geo.position} />
         <h2 className="divider"><span>or plan manually</span></h2>
         <section>

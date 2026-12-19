@@ -22,6 +22,29 @@ test('saving needs an explicit, clearly heard "confirm" while a plan is waiting'
   expect(interpret({ transcript: 'yeah sure whatever', confidence: 0.9 }, proposed).action).toBe('send'); // not a confirmation
 });
 
+test('"confirm" is recognised in natural phrasings, but a bare "yes" never saves', () => {
+  for (const t of ['Confirm.', 'Confirm the route.', 'Yes, confirm it.', 'Please confirm', 'save the trip please']) {
+    expect(interpret({ transcript: t, confidence: 0.9 }, proposed)).toEqual({ action: 'confirm' });
+  }
+  expect(interpret({ transcript: 'Yes.', confidence: 0.9 }, proposed).action).toBe('send');
+});
+
+test('after "Do you want to start navigation?": yes starts it, no declines, anything else goes to the agent', () => {
+  const ctx = { awaiting: 'start_navigation' };
+  for (const t of ['Yes.', 'Yeah', 'Yes please', 'Sure.', 'OK go', 'Start navigation', "Let's go"]) {
+    expect(interpret({ transcript: t, confidence: 0.9 }, proposed, ctx)).toEqual({ action: 'start_navigation' });
+  }
+  for (const t of ['No.', 'Not now', 'no thanks', 'cancel']) expect(interpret({ transcript: t, confidence: 0.9 }, proposed, ctx).action).toBe('decline');
+  expect(interpret({ transcript: 'yes', confidence: 0.3 }, proposed, ctx).action).toBe('ask_again'); // unclear: ask again
+  expect(interpret({ transcript: 'Add a pharmacy first', confidence: 0.9 }, proposed, ctx).action).toBe('send');
+});
+
+test('"yes" only starts navigation when that was the question; "start navigation" needs a route', () => {
+  expect(interpret({ transcript: 'yes', confidence: 0.9 }, proposed).action).toBe('send');
+  expect(interpret({ transcript: 'Start navigation.', confidence: 0.9 }, proposed)).toEqual({ action: 'start_navigation' });
+  expect(interpret({ transcript: 'start navigation', confidence: 0.9 }, clarify).action).toBe('ask_again');
+});
+
 test('noisy / low-confidence speech asks again and offers what it may have heard', () => {
   const r = interpret({ transcript: 'take me to the mole', confidence: 0.35, alternatives: ['take me to the mall'] }, null);
   expect(r).toMatchObject({ action: 'ask_again', alternatives: ['take me to the mole', 'take me to the mall'] });

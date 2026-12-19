@@ -4,22 +4,34 @@ export const MIN_CONFIDENCE = 0.6;        // below this, ask "did you say…?"
 export const CONFIRM_MIN_CONFIDENCE = 0.75; // saving needs a clearer "confirm"
 
 const words = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9' ]/g, ' ').split(/\s+/).filter(Boolean);
-const CONFIRM = /^(confirm|confirmed|yes confirm|confirm it|confirm the trip|save it|yes save it|save the trip)$/;
+// "confirm", "confirm the route", "yes, confirm it", "save the trip please"… (an explicit word is still required: a bare "yes" does not save).
+const CONFIRM = /^(?:(?:yes|ok|okay|please) )?(?:please )?(?:confirm|confirmed|save)(?: (?:it|that|this|the trip|the route|the plan|route|trip|plan))?(?: please)?$/;
 const CANCEL = /^(cancel|stop|never mind|nevermind|no thanks)$/;
+// Answer to "Do you want to start navigation?"
+const YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|go|go ahead|do it|please do|let's go|lets go|start|start it|start now|yes please|sure thing)(?: (?:please|start|start it|start navigation|start the navigation|let's go|go))?(?: please)?$/;
+const NO = /^(?:no|nope|not now|not yet|no thanks|no thank you|later|maybe later|wait)$/;
+// Asked for directly at any time while a route is on screen.
+const START_NAV = /^(?:(?:ok|okay|yes|please) )?(?:start|begin)(?: the)? (?:navigation|navigating|driving|trip|route)(?: now)?(?: please)?$|^navigate(?: now)?$|^take me there$/;
 
 /**
  * Decide what a recognised utterance means in the current conversation state.
  * @param {{ transcript: string, confidence: number|undefined, alternatives?: string[] }} heard
  * @param {object|null} result  the last agent result shown to the user
- * @returns {{ action: 'confirm'|'select'|'send'|'cancel'|'repeat'|'ask_again'|'ignore', placeId?, text?, reason?, alternatives? }}
+ * @param {{ awaiting?: 'start_navigation'|null, saved?: boolean }} [ctx]  what the app just asked, if anything
+ * @returns {{ action: 'confirm'|'select'|'send'|'cancel'|'repeat'|'ask_again'|'ignore'|'start_navigation'|'decline', placeId?, text?, reason?, alternatives? }}
  */
-export function interpret(heard, result) {
+export function interpret(heard, result, { awaiting = null } = {}) {
   const text = String(heard.transcript ?? '').trim();
   const norm = words(text).join(' ');
   if (!norm) return { action: 'ignore', reason: 'nothing heard' };
   // Chrome sometimes reports confidence 0 for final results; treat 0/undefined as unknown (= acceptable for normal text).
   const conf = heard.confidence > 0 ? heard.confidence : 0.8;
 
+  // "Do you want to start navigation?" — yes / no.
+  if (awaiting === 'start_navigation') {
+    if (NO.test(norm) || CANCEL.test(norm)) return { action: 'decline' };
+    if (YES.test(norm) || START_NAV.test(norm)) return conf < MIN_CONFIDENCE ? { action: 'ask_again', reason: 'Sorry, should I start navigation? Say yes or no.' } : { action: 'start_navigation' };
+  }
   if (CANCEL.test(norm)) return { action: 'cancel' };
   if (/^(repeat|say (that|it) again|what)$/.test(norm)) return { action: 'repeat' };
 
@@ -28,6 +40,11 @@ export function interpret(heard, result) {
     if (result?.status !== 'proposed') return { action: 'ask_again', reason: 'There is no plan to confirm yet.' };
     if (conf < CONFIRM_MIN_CONFIDENCE) return { action: 'ask_again', reason: 'I did not catch that clearly. Say "confirm" again, or tap Confirm.' };
     return { action: 'confirm' };
+  }
+
+  if (START_NAV.test(norm)) {
+    if (result?.status !== 'proposed') return { action: 'ask_again', reason: 'There is no route to start yet.' };
+    if (conf >= MIN_CONFIDENCE) return { action: 'start_navigation' };
   }
 
   if (conf < MIN_CONFIDENCE) {

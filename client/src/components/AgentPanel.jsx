@@ -17,7 +17,7 @@ const EXAMPLES = [
  * Nothing is saved until the user presses Confirm. On any AI failure the user's text is kept
  * and the manual planner below stays available.
  */
-export function AgentPanel({ location, onPreview, onUseManually, driving = false }) {
+export function AgentPanel({ location, onPreview, onUseManually, onStartNavigation, driving = false }) {
   const [text, setText] = useState('');
   const [convId, setConvId] = useState(null);
   const [result, setResult] = useState(null);
@@ -35,27 +35,53 @@ export function AgentPanel({ location, onPreview, onUseManually, driving = false
   const resultRef = useRef(null);       // latest result, for voice callbacks
   const convIdRef = useRef(null);       // latest conversation id (callbacks may come from an older render)
   const confirmKeyRef = useRef(null);
-  const lastSpoken = useRef('');
+  const lastSpoken = useRef({ text: '', listen: false });
+  // What the last spoken question expects (voice turn-taking): null = nothing, the mic stays closed.
+  // 'answer' (pick a place / answer a question), 'confirm' (save the plan), 'start_navigation' (yes / no).
+  const awaiting = useRef(null);
   const [voiceNote, setVoiceNote] = useState(null); // "did you say…?" when speech was unclear
 
-  function say(text, opts) { lastSpoken.current = text; voice.speak(text, opts); }
+  // Speak; if the reply is a question, the mic reopens on its own for the answer.
+  function say(text, { expect = null } = {}) {
+    awaiting.current = expect;
+    lastSpoken.current = { text, expect };
+    voice.speak(text, { listen: expect !== null });
+  }
   voice.updateHandler(onHeard);
 
   // One spoken turn: interpret what was heard in the current state, then act (capability C).
   function onHeard(heard) {
     setVoiceNote(null);
     voiceTurn.current = true;
-    const it = interpret(heard, resultRef.current);
+    const expected = awaiting.current;
+    awaiting.current = null;
+    const it = interpret(heard, resultRef.current, { awaiting: expected });
     if (it.action === 'confirm') return confirm(true);
+    if (it.action === 'start_navigation') return startNavigation();
+    if (it.action === 'decline') return say('Okay. Tap Start navigation when you are ready.');
     if (it.action === 'select') return send({ message: '', selectedPlaceId: it.placeId });
     if (it.action === 'send') { setText(it.text); return send({ message: it.text }); }
     if (it.action === 'cancel') return say('Okay, cancelled.');
-    if (it.action === 'repeat') return say(lastSpoken.current || 'Nothing to repeat yet.');
-    if (it.action === 'ask_again') { setVoiceNote(it); return say(it.alternatives?.length > 1 ? `${it.reason} Did you mean: ${it.alternatives[0]}, or ${it.alternatives[1]}? You can also tap or type.` : it.reason); }
+    if (it.action === 'repeat') return lastSpoken.current.text ? say(lastSpoken.current.text, { expect: lastSpoken.current.expect }) : say('Nothing to repeat yet.');
+    if (it.action === 'ask_again') {
+      setVoiceNote(it);
+      // Still waiting for the same answer (or a clearer one): keep the question open.
+      return say(it.alternatives?.length > 1 ? `${it.reason} Did you mean: ${it.alternatives[0]}, or ${it.alternatives[1]}? You can also tap or type.` : it.reason, { expect: expected ?? 'answer' });
+    }
+    if (it.action === 'ignore' && expected) awaiting.current = expected;
+  }
+
+  // "Yes" to "Do you want to start navigation?" (or "start navigation"): same as tapping the button.
+  function startNavigation() {
+    const r = resultRef.current;
+    if (driving) return say('Navigation is already running.');
+    if (r?.status !== 'proposed' || !onStartNavigation?.()) return say('There is no route to start yet.');
+    say('Starting navigation. Drive safely.');
   }
 
   async function send({ message = text, selectedPlaceId } = {}) {
     setBusy(true); setError(null); setSaved(null);
+    if (!voiceTurn.current) awaiting.current = null; // typing or tapping answers any pending spoken question
     try {
       const r = await api('/agent/plan', {
         method: 'POST',
@@ -72,8 +98,9 @@ export function AgentPanel({ location, onPreview, onUseManually, driving = false
       setResult(r);
       resultRef.current = r;
       if (voiceTurn.current) {
-        // Speak a short reply; after a question, listen once for the answer (turn-taking). Push-to-talk otherwise.
-        say(spokenReply(r, { driving }), { onEnd: () => { if (r.status === 'clarify' && voice.engine === 'browser') voice.start(onHeard); } });
+        // Speak a short reply. If it asks something (which place? / say "confirm"), the mic reopens for the
+        // answer; otherwise it stays closed until the user taps it again.
+        say(spokenReply(r, { driving }), { expect: r.status === 'clarify' ? 'answer' : r.status === 'proposed' ? 'confirm' : null });
       }
       if (r.status === 'proposed') {
         const key = crypto.randomUUID(); // one key per proposal: double-tap safe
@@ -101,12 +128,13 @@ export function AgentPanel({ location, onPreview, onUseManually, driving = false
     try {
       const { trip } = await api('/agent/confirm', { method: 'POST', body: { conversationId: convIdRef.current }, headers: { 'Idempotency-Key': confirmKeyRef.current } });
       setSaved(trip);
-      if (byVoice === true) say('Confirmed and saved.');
+      if (byVoice === true) say('Saved. Do you want to start navigation?', { expect: 'start_navigation' });
     } catch (e) { setError(e.message); if (byVoice === true) say('Sorry, I could not save it.'); }
     finally { setBusy(false); }
   }
 
   function reset() {
+    awaiting.current = null;
     setConvId(null); convIdRef.current = null; resultRef.current = null; setResult(null); setSaved(null); setText(''); setError(null); onPreview(null);
   }
 
@@ -123,21 +151,21 @@ export function AgentPanel({ location, onPreview, onUseManually, driving = false
           {voice.supported && (
             <button type="button" className={`mic ${voice.active ? 'on' : ''}`}
                     onClick={() => (voice.active ? voice.stop() : voice.start(onHeard))}
-                    aria-label={voice.active ? 'Stop voice conversation' : 'Start voice conversation'}
-                    title={voice.continuous ? 'Conversation mode: tap to start, tap again to stop' : 'Push to talk'}>
+                    aria-label={voice.active ? 'Stop listening' : 'Speak'}
+                    title="Tap and speak: the mic closes by itself when you finish, and reopens when I ask you something">
               {voice.active ? '■' : '🎤'}
             </button>
           )}
           {result && <button type="button" onClick={reset}>New trip</button>}
         </div>
       </form>
-      {voice.active && (
+      {(voice.active || voice.transcribing) && (
         <p className="listening">
-          <span className="dot" /> {voice.hearing ? 'Hearing you…' : voice.transcribing ? 'Understanding…' : voice.continuous ? 'Mic on: just talk (you can interrupt me)' : 'Listening…'}
+          {voice.active && <span className="dot" />} {voice.hearing ? 'Hearing you…' : voice.transcribing ? 'Understanding…' : voice.speaking ? 'Listening (you can interrupt me)…' : 'Listening…'}
           {voice.interim && <em> “{voice.interim}”</em>}
         </p>
       )}
-      {voice.speaking && <p className="hint">Speaking… <button type="button" className="link" onClick={voice.stopSpeaking}>Stop</button>{voice.continuous ? ' or just start talking' : ' (or tap the mic to interrupt)'}</p>}
+      {voice.speaking && <p className="hint">Speaking… <button type="button" className="link" onClick={() => { awaiting.current = null; voice.stopSpeaking(); voice.stop(); }}>Stop</button>{voice.continuous && voice.active ? ' or just start talking' : ' (or tap the mic to interrupt)'}</p>}
       {voice.error && <p className="error">{voice.error}</p>}
       {voiceNote?.alternatives?.length > 0 && (
         <div className="did-you-mean"><span className="hint">Did you say:</span>
@@ -146,7 +174,7 @@ export function AgentPanel({ location, onPreview, onUseManually, driving = false
       )}
       {voice.engine === 'none' && <p className="hint">Voice input needs a microphone and Chrome or Edge. You can always type.</p>}
       {voice.supported && !result && !voice.active && (
-        <p className="hint">🎤 {voice.continuous ? `Tap once for conversation mode (speech recognition: ${voice.engineModel}).` : 'Push to talk (basic browser speech recognition).'} Voice is for hands-free use: don't handle your phone while driving.</p>
+        <p className="hint">🎤 Tap and speak; the mic closes when you finish and reopens when I ask you something{voice.continuous ? ` (speech recognition: ${voice.engineModel})` : ' (basic browser speech recognition)'}. Voice is for hands-free use: don't handle your phone while driving.</p>
       )}
       {!result && !driving && (
         <div className="examples">
