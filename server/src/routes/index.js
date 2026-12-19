@@ -14,9 +14,10 @@ import { adminRouter } from './admin.js';
 import { validate } from '../middleware/validate.js';
 import { idempotent } from '../middleware/idempotency.js';
 import { AppError } from '../lib/errors.js';
-import { GeocodeBody, NearbyBody, RouteBody, CreateTripBody, IdParam, PrefParam, PrefBody } from '../lib/schemas.js';
+import { GeocodeBody, NearbyBody, RouteBody, CreateTripBody, IdParam, PrefParam, PrefBody, LatLng } from '../lib/schemas.js';
 import * as trips from '../services/tripService.js';
-import { agentRouter } from './agent.js';
+import { agentRouter, costInputs } from './agent.js';
+import { fuelPrices, estimateTripCost } from '../services/fuelPrices.js';
 import { liveRouter } from './live.js';
 import { visionRouter } from './vision.js';
 import { voiceRouter } from './voice.js';
@@ -93,7 +94,31 @@ api.post('/places/nearby', mapsLimiter, validate({ body: NearbyBody }), wrap(asy
 }));
 
 api.post('/routes', mapsLimiter, validate({ body: RouteBody }), wrap(async (req, res) => {
-  res.json(await trips.planRoute(req.body));
+  const plan = await trips.planRoute(req.body);
+  // Deterministic fuel-cost estimate for the manual planner too (price with source and date, or unknown).
+  const { rows } = await query(`SELECT key, value FROM preferences WHERE user_id=$1 AND key IN ('fuel_type','fuel_consumption_l_per_100km')`, [req.user.id]);
+  const prefs = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  const inputs = await costInputs(fuelPrices(), req.user.id, prefs, req.body.origin);
+  res.json({ ...plan, cost: estimateTripCost({ distanceM: plan.route.distanceM, price: inputs.price, consumptionLPer100: inputs.consumptionLPer100 }) });
+}));
+
+// ---------- fuel prices (real, cached in PostgreSQL; or entered by the user) ----------
+const FuelType = z.enum(['regular', 'midgrade', 'premium', 'diesel', 'e85', 'lpg']);
+api.get('/fuel-prices', validate({ query: z.object({ fuelType: FuelType.default('regular'), lat: z.coerce.number().min(-90).max(90).optional(), lng: z.coerce.number().min(-180).max(180).optional() }) }), wrap(async (req, res) => {
+  const q = req.validQuery ?? req.query;
+  res.json({ price: await fuelPrices().priceFor({ userId: req.user.id, fuelType: q.fuelType, near: q.lat != null && q.lng != null ? { lat: q.lat, lng: q.lng } : null }) });
+}));
+// The user enters the price they pay (used only for them, labelled "entered by you", unverified).
+api.put('/fuel-prices', validate({ body: z.object({ fuelType: FuelType, centsPerLitre: z.number().min(50).max(500) }) }), wrap(async (req, res) => {
+  await fuelPrices().setUserPrice({ userId: req.user.id, ...req.body });
+  res.json({ price: await fuelPrices().priceFor({ userId: req.user.id, fuelType: req.body.fuelType }) });
+}));
+api.delete('/fuel-prices', wrap(async (req, res) => { await fuelPrices().clearUserPrices(req.user.id); res.status(204).end(); }));
+// Recompute the fuel-cost estimate for a route already shown (after the user enters a price or consumption).
+api.post('/cost-estimate', validate({ body: z.object({ distanceM: z.number().min(0).max(5_000_000), budgetCad: z.number().min(0).max(10_000).nullable().default(null), near: LatLng.optional() }) }), wrap(async (req, res) => {
+  const { rows } = await query(`SELECT key, value FROM preferences WHERE user_id=$1 AND key IN ('fuel_type','fuel_consumption_l_per_100km')`, [req.user.id]);
+  const inputs = await costInputs(fuelPrices(), req.user.id, Object.fromEntries(rows.map((r) => [r.key, r.value])), req.body.near ?? null);
+  res.json({ cost: estimateTripCost({ distanceM: req.body.distanceM, price: inputs.price, consumptionLPer100: inputs.consumptionLPer100, budgetCad: req.body.budgetCad }) });
 }));
 
 // ---------- live navigation, ETA range, disruptions (positions are NOT stored) ----------
@@ -135,6 +160,9 @@ api.get('/preferences', wrap(async (req, res) => {
 }));
 
 api.put('/preferences/:key', validate({ params: PrefParam, body: PrefBody }), wrap(async (req, res) => {
+  if (req.params.key === 'fuel_consumption_l_per_100km' && !(typeof req.body.value === 'number' && req.body.value >= 2 && req.body.value <= 40)) {
+    throw new AppError(400, 'BAD_REQUEST', 'Fuel consumption must be a number of litres per 100 km between 2 and 40.');
+  }
   const { rows: [p] } = await query(
     `INSERT INTO preferences (user_id, key, value) VALUES ($1,$2,$3)
      ON CONFLICT (user_id, key) DO UPDATE SET value = EXCLUDED.value

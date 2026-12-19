@@ -8,16 +8,18 @@ import { query } from '../db/pool.js';
 import { config } from '../config/index.js';
 import { maps } from '../adapters/maps/index.js';
 import { model as defaultModel } from '../ai/modelAdapter.js';
-import { runAgent, getConversation } from '../ai/orchestrator.js';
+import { runAgent, loadConversation, saveConversation } from '../ai/orchestrator.js';
 import { dbLogger } from '../services/agentLog.js';
 import { createTrip, reviseTrip, getTrip } from '../services/tripService.js';
+import { fuelPrices, estimateTripCost } from '../services/fuelPrices.js';
+import { createScenicData } from '../services/scenic.js';
 import { validate } from '../middleware/validate.js';
 import { idempotent } from '../middleware/idempotency.js';
 import { LatLng } from '../lib/schemas.js';
 import { notFound, badRequest } from '../lib/errors.js';
 
 // Preferences the planner may use. Only these are sent to the model (relevance + minimization).
-const PLANNER_PREF_KEYS = ['avoid_tolls', 'avoid_highways', 'fuel_type', 'accessibility', 'default_objective', 'max_detour_min'];
+const PLANNER_PREF_KEYS = ['avoid_tolls', 'avoid_highways', 'fuel_type', 'accessibility', 'default_objective', 'max_detour_min', 'fuel_consumption_l_per_100km'];
 
 async function loadPrefs(userId) {
   const { rows } = await query('SELECT key, value FROM preferences WHERE user_id=$1 AND key = ANY($2)', [userId, PLANNER_PREF_KEYS]);
@@ -37,7 +39,15 @@ async function loadActiveTrip(user, { tripId, remainingPlaceIds }) {
   return { tripId: t.id, version: t.version, title: t.title, arriveBy: t.arrive_by ? new Date(t.arrive_by).toISOString() : null, destination: place(dest), waypoints: wps };
 }
 
-export function agentRouter({ model = defaultModel } = {}) {
+const defaultScenic = createScenicData();
+
+/** Inputs for the deterministic fuel-cost estimate: the stored price (with source/date) and the user's own consumption. */
+export async function costInputs(fuel, userId, prefs, near) {
+  const price = await fuel.priceFor({ userId, fuelType: prefs.fuel_type ?? 'regular', near }).catch((e) => ({ status: 'unknown', reason: e.message }));
+  return { price, consumptionLPer100: Number(prefs.fuel_consumption_l_per_100km) > 0 ? Number(prefs.fuel_consumption_l_per_100km) : null };
+}
+
+export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicData = defaultScenic } = {}) {
   const r = Router();
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
   // AI calls cost money: tighter per-user limit.
@@ -54,10 +64,13 @@ export function agentRouter({ model = defaultModel } = {}) {
     activeTrip: z.object({ tripId: z.string().uuid(), remainingPlaceIds: z.array(z.string().max(300)).max(8).optional() }).optional(),
   }).refine((b) => b.message.length >= 2 || b.selectedPlaceId, { message: 'Type a request (at least 2 characters)' }) }),
   wrap(async (req, res) => {
+    const prefs = await loadPrefs(req.user.id);
     const result = await runAgent({
       model, maps,
       user: req.user,
-      prefs: await loadPrefs(req.user.id),
+      prefs,
+      cost: await costInputs(fuel, req.user.id, prefs, req.body.location ?? null),
+      scenic: await scenicData().catch(() => null),
       message: req.body.message,
       conversationId: req.body.conversationId,
       selectedPlaceId: req.body.selectedPlaceId,
@@ -72,7 +85,7 @@ export function agentRouter({ model = defaultModel } = {}) {
   }));
 
   r.post('/confirm', idempotent(), validate({ body: z.object({ conversationId: z.string().uuid() }) }), wrap(async (req, res) => {
-    const convo = getConversation(req.body.conversationId, req.user.id);
+    const convo = await loadConversation(req.body.conversationId, req.user.id);
     if (!convo) throw notFound('This plan has expired. Please ask again.');
     if (!convo.pending) throw badRequest('There is no proposed plan to confirm.');
     const p = convo.pending;
@@ -95,6 +108,7 @@ export function agentRouter({ model = defaultModel } = {}) {
     if (convo.lastRunId) await query('UPDATE agent_runs SET trip_id=$1 WHERE id=$2 AND user_id=$3', [trip.id, convo.lastRunId, req.user.id]).catch(() => {});
     convo.pending = null;
     if (p.activeTrip && convo.activeTrip?.tripId === trip.id) convo.activeTrip.version = trip.version;
+    await saveConversation(convo);
     res.status(p.activeTrip ? 200 : 201).json({ trip, revised: Boolean(p.activeTrip), version: trip.version });
   }));
 

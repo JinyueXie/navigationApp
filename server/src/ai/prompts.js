@@ -1,6 +1,6 @@
 // Prompt/version management. Every agent run stores PROMPT_VERSION in agent_runs,
 // so evaluation results can be compared across prompt changes.
-export const PROMPT_VERSION = 'planner-v1.8';
+export const PROMPT_VERSION = 'planner-v1.9';
 
 const PLANNER_V1 = `You are the trip-planning agent inside a car navigation app.
 Your job: turn the user's request into a validated multi-stop trip plan by calling tools.
@@ -42,6 +42,12 @@ HARD RULES
    To let the user choose between places, call ask_clarification with optionPlaceIds (max 4, most likely first); the app
    shows them as buttons and reads the names aloud. Do not list choices in plain text.
 11. Ask at most one question at a time. Keep messages short: the user may be about to drive.
+12. Budget: if the user gives a money limit for the trip ("keep fuel under $8"), pass it as budgetCad (a number in CAD)
+   to optimize_stops and propose_plan. NEVER compute fuel costs, prices or litres yourself: the server does it from a
+   stored fuel price (with its source and date) and the user's consumption, and reports "unknown" when data is missing.
+13. Scenic: if the user asks for a scenic / nice / coastal / pretty drive, use objective "scenic" in propose_plan.
+   The server looks for a real scenic route (OpenStreetMap viewpoints, coast, parks) and says so if there is none;
+   do not promise a scenic route in the summary, say the app will look for one.
 
 Be efficient: you have a small step budget. A typical request takes 3 steps:
 geocode_place (destination) -> optimize_stops (all stops at once) -> propose_plan.
@@ -49,6 +55,7 @@ Without stops: geocode_place -> compute_route -> propose_plan.
 If geocoding is ambiguous, call ask_clarification right away.`;
 
 export const prompts = {
+  'planner-v1.9': { system: PLANNER_V1 }, // v1.9: budgetCad (server-computed fuel cost) and the scenic objective
   'planner-v1.8': { system: PLANNER_V1 }, // v1.8: active-trip changes during navigation; typed start streets
   'planner-v1.7': { system: PLANNER_V1 }, // v1.7: server-side place resolution (unique/multiple/none)
 };

@@ -46,7 +46,7 @@ export const CreateTripBody = RouteBody.extend({
 
 export const IdParam = z.object({ id: z.string().uuid() });
 
-export const PREF_KEYS = ['avoid_tolls', 'avoid_highways', 'avoid_ferries', 'fuel_type', 'accessibility', 'default_objective', 'max_detour_min', 'home_label', 'work_label'];
+export const PREF_KEYS = ['avoid_tolls', 'avoid_highways', 'avoid_ferries', 'fuel_type', 'accessibility', 'default_objective', 'max_detour_min', 'home_label', 'work_label', 'fuel_consumption_l_per_100km'];
 export const PrefParam = z.object({ key: z.enum(PREF_KEYS) });
 export const PrefBody = z.object({
   value: z.union([z.boolean(), z.number(), z.string().max(100), z.array(z.string().max(50)).max(10)]),

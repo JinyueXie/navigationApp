@@ -2,9 +2,10 @@
 // Three kinds of events, always labelled with their source:
 //   - provider  (verified)   REAL weather alerts / hazardous conditions from Environment Canada and Open-Meteo
 //                            (services/weather.js). Area-wide: no bypass avoids them; they add an estimated delay.
-//   - simulated (unverified) demo road closures / congestion placed on the route, stored here per user
-//   - user      (unverified) things the user reported (e.g. a road-closure notice from a photo), stored here
-// No verified road-incident feed is connected; Google Routes' traffic-aware durations are the other live signal.
+//   - provider  (verified)   REAL road closures / roadwork / incidents from 511 NL (services/roadEvents.js), when a key is set
+//   - simulated (unverified) demo road closures / congestion placed on the route, per user
+//   - user      (unverified) things the user reported (e.g. a road-closure notice from a photo), per user
+// Simulated and user events are kept in memory AND in PostgreSQL (disruption_events), so a restart keeps them.
 import crypto from 'node:crypto';
 import { decodePolyline, encodePolyline } from '../lib/geo.js';
 import { progressOnRoute } from './navigation.js';
@@ -25,14 +26,30 @@ function feed(userId) {
   return f;
 }
 
+// Optional persistence (the app uses PostgreSQL; unit tests run in memory).
+let store = null;
+const loaded = new Set();
+export function useEventStore(s) { store = s; loaded.clear(); }
+/** Load the user's saved events after a restart (once per process). */
+export async function hydrate(userId) {
+  if (!store || loaded.has(userId)) return;
+  const f = feed(userId);
+  for (const e of await store.load(userId)) if (!f.has(e.id)) f.set(e.id, e);
+  loaded.add(userId);
+}
+/** Save an event created by addEvent / simulateAhead. */
+export async function persist(userId, e) { if (store) await store.save(userId, e); return e; }
+
 export function listEvents(userId) { return [...feed(userId).values()]; }
-export function clearEvents(userId) { feeds.delete(userId); }
+export const _test = { feeds, loaded };
+export async function clearEvents(userId) { feeds.delete(userId); if (store) await store.clear(userId); }
 
 export function addEvent(userId, { type, location, source, note }) {
   const t = EVENT_TYPES[type];
   const e = {
     id: crypto.randomUUID(), type, title: t.title, blocking: t.blocking, delayS: t.delayS, radiusM: t.radiusM,
     location, source, verified: source === 'provider', note: note ?? null, reportedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + EVENT_TTL_MS).toISOString(),
   };
   feed(userId).set(e.id, e);
   return e;
@@ -62,10 +79,10 @@ function pointAlong(line, targetM) {
  * Events that affect the REMAINING part of the route: point events ahead of the user, plus area-wide
  * provider weather events (their delay = share of the remaining driving time, capped in total).
  */
-export function eventsAhead(userId, { position, polyline, remainingDriveS = 0, providerEvents = [] }) {
+export function eventsAhead(userId, { position, polyline, remainingDriveS = 0, providerEvents = [], roadEvents = [] }) {
   const line = decodePolyline(polyline);
   const here = progressOnRoute(position, line).alongM;
-  const points = listEvents(userId).filter((e) => {
+  const points = [...listEvents(userId), ...roadEvents].filter((e) => {
     const p = progressOnRoute(e.location, line);
     return p.distanceToRouteM <= e.radiusM && p.alongM > here + 20;
   });

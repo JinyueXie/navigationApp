@@ -5,7 +5,9 @@ import { predictRange } from './etaModel.js';
 import { notFound, conflict } from '../lib/errors.js';
 
 // The server decides provenance; a client cannot label its own coordinates as "verified".
-const sourceOf = (p) => (!p.placeId ? 'user' : maps.name === 'mock' ? 'simulated' : 'provider');
+const isOsm = (p) => typeof p.placeId === 'string' && p.placeId.startsWith('osm:'); // scenic via-point (OpenStreetMap)
+const sourceOf = (p) => (!p.placeId ? 'user' : isOsm(p) ? 'provider' : maps.name === 'mock' ? 'simulated' : 'provider');
+const providerOf = (p) => (!p.placeId ? null : isOsm(p) ? 'openstreetmap' : maps.name);
 // Privacy: a start point that is the user's own position (no placeId) is stored rounded to ~100 m,
 // so trip history is not a precise location history. Verified places keep their exact coordinates.
 const round3 = (v) => Math.round(v * 1000) / 1000;
@@ -49,7 +51,7 @@ export async function createTrip(user, body, { author = 'user', reason = 'Initia
       await c.query(
         `INSERT INTO stops (trip_id, seq, kind, category, label, address, provider, provider_place_id, lat, lng, source, dwell_s)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-        [trip.id, i, s.kind, s.category ?? null, s.label, s.address ?? null, s.placeId ? maps.name : null,
+        [trip.id, i, s.kind, s.category ?? null, s.label, s.address ?? null, providerOf(s),
           s.placeId ?? null, s.lat, s.lng, sourceOf(s), (s.dwellMin ?? 0) * 60],
       );
     }
@@ -91,7 +93,7 @@ export async function reviseTrip(user, tripId, expectedVersion, body, { author =
       await c.query(
         `INSERT INTO stops (trip_id, seq, kind, category, label, address, provider, provider_place_id, lat, lng, source, dwell_s)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-        [tripId, i + 1, s.kind, s.category ?? null, s.label, s.address ?? null, s.placeId ? maps.name : null,
+        [tripId, i + 1, s.kind, s.category ?? null, s.label, s.address ?? null, providerOf(s),
           s.placeId ?? null, s.lat, s.lng, sourceOf(s), (s.dwellMin ?? 0) * 60],
       );
     }

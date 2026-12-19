@@ -16,6 +16,7 @@ import { chooseStops, constraintReport, isOpenAt, stopPenalty } from '../service
 import { decodePolyline, pointsAlong } from '../lib/geo.js';
 import { searchNotes } from '../services/retrieval.js';
 import { resolvePlaces } from '../lib/placeResolution.js';
+import { estimateTripCost } from '../services/fuelPrices.js';
 
 export const OBJECTIVES = ['fastest', 'fewest_stops', 'lowest_energy', 'accessible', 'scenic'];
 export const FUEL_TYPES = ['regular', 'midgrade', 'premium', 'diesel', 'e85', 'lpg'];
@@ -46,6 +47,11 @@ function validPlaces(list) {
   if (!Array.isArray(list)) throw new MalformedProviderData('places');
   return list.filter((p) => ProviderPlace.safeParse(p).success);
 }
+// Trip budget in Canadian dollars (fuel cost is computed by the server, never by the model).
+const BudgetSchema = { type: ['number', 'null'], description: 'Fuel budget for the trip in CAD if the user gives one ("under $10"), else null. Do NOT compute costs yourself.' };
+const Budget = z.number().min(0).max(10_000).nullable().default(null);
+/** Deterministic fuel cost of a route for this user (or unknown). */
+export const costOf = (ctx, route, budgetCad = null) => estimateTripCost({ distanceM: route.distanceM, price: ctx.cost?.price ?? null, consumptionLPer100: ctx.cost?.consumptionLPer100 ?? null, budgetCad });
 const LocalTime = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, 'Use 24h HH:MM');
 
 /** Sanitize third-party free text before the model sees it. */
@@ -241,7 +247,7 @@ export const tools = {
     description: 'Best way to fit the requested stops into the trip, decided by the SERVER: finds candidates for each stop type, applies hard constraints (accessible parking, fuel type, open at arrival), picks the combination and stop order that best fits the objective, checks the real route, deadline and max detour, and explains the choice. Prefer this over search_nearby_places + compute_route whenever the user asks for stops.',
     parameters: {
       type: 'object', additionalProperties: false,
-      required: ['originPlaceId', 'destinationPlaceId', 'stops', 'keepOrder', 'objective', 'arriveByLocalTime', 'maxDetourMin'],
+      required: ['originPlaceId', 'destinationPlaceId', 'stops', 'keepOrder', 'objective', 'arriveByLocalTime', 'maxDetourMin', 'budgetCad'],
       properties: {
         originPlaceId: { type: 'string' },
         destinationPlaceId: { type: 'string' },
@@ -262,6 +268,7 @@ export const tools = {
         objective: { type: 'string', enum: OBJECTIVES },
         arriveByLocalTime: { type: ['string', 'null'] },
         maxDetourMin: { type: ['integer', 'null'], description: 'If the user limits how far out of the way the stops may take them, in minutes' },
+        budgetCad: BudgetSchema,
       },
     },
     schema: z.object({
@@ -275,6 +282,7 @@ export const tools = {
       objective: z.enum(OBJECTIVES),
       arriveByLocalTime: LocalTime.nullable(),
       maxDetourMin: z.number().int().min(0).max(180).nullable(),
+      budgetCad: Budget,
     }),
     async run(args, ctx) {
       const origin = requirePlace(ctx, args.originPlaceId);
@@ -323,9 +331,12 @@ export const tools = {
             t += s.request.dwellMin * 60_000;
           });
           const base = args.objective === 'lowest_energy' ? r.route.distanceM / (40_000 / 3600) : r.route.durationS;
-          return { list, r, score: base + penalty, closedMust };
+          const overBudget = costOf(ctx, r.route, args.budgetCad).withinBudget === false;
+          return { list, r, score: base + penalty, closedMust, overBudget };
         }));
-        const ok = tried.filter((x) => x.status === 'fulfilled').map((x) => x.value).filter((x) => !x.closedMust).sort((a, b) => a.score - b.score);
+        // Options that fit the budget come first (when the cost is known); then the best score.
+        const ok = tried.filter((x) => x.status === 'fulfilled').map((x) => x.value).filter((x) => !x.closedMust)
+          .sort((a, b) => Number(a.overBudget) - Number(b.overBudget) || a.score - b.score);
         if (!ok.length) throw tried.find((x) => x.status === 'rejected')?.reason ?? new Error('No route option could be checked');
         const win = ok[0];
         const names = (list) => list.map((w) => w.name).join(' → ');
@@ -348,14 +359,16 @@ export const tools = {
       }
       const detourOf = (r) => Math.round((r.route.durationS - direct.route.durationS) / 60);
       // compare in seconds so a 40-second detour still counts against a 0-minute limit
-      const breaksMust = (r) => (arriveBy && r.feasibility.feasible === false) || (args.maxDetourMin != null && r.route.durationS - direct.route.durationS > args.maxDetourMin * 60);
+      const overBudget = (r) => costOf(ctx, r.route, args.budgetCad).withinBudget === false;
+      const breaksMust = (r) => (arriveBy && r.feasibility.feasible === false) || (args.maxDetourMin != null && r.route.durationS - direct.route.durationS > args.maxDetourMin * 60) || overBudget(r);
 
       // 4. If a "must" constraint breaks, try dropping optional stops before giving up.
       if (breaksMust(best) && wps.some((w) => w.priority === 'prefer')) {
         const mustOnly = wps.filter((w) => w.priority === 'must');
         const alt = await exact(mustOnly);
         if (!breaksMust(alt)) {
-          const why = arriveBy && best.feasibility.feasible === false ? 'your arrival deadline' : `your ${args.maxDetourMin}-minute detour limit`;
+          const why = arriveBy && best.feasibility.feasible === false ? 'your arrival deadline'
+            : args.maxDetourMin != null && best.route.durationS - direct.route.durationS > args.maxDetourMin * 60 ? `your ${args.maxDetourMin}-minute detour limit` : `your $${args.budgetCad} fuel budget`;
           wps.filter((w) => w.priority === 'prefer').forEach((w) => {
             dropped.push({ request: requests.find((r) => r.category === w.category), reason: `optional, and keeping it would break ${why}` });
             explanation.push(`Skipped ${w.name}: it was optional and would break ${why}.`);
@@ -366,7 +379,8 @@ export const tools = {
 
       explanation.push(`The stops add ${Math.max(0, detourOf(best))} min of driving compared with going straight to ${dest.name}.`);
       const report = constraintReport({ waypoints: wps, route: best.route, directRoute: direct.route, feasibility: best.feasibility, arriveBy, maxDetourMin: args.maxDetourMin, departMs, utcOffsetMin: ctx.utcOffsetMin, requests, dropped });
-      ctx.lastOptimization = { destinationPlaceId: dest.placeId, placeIds: wps.map((w) => w.placeId), explanation, rejected: choice.rejected, dropped, requests, maxDetourMin: args.maxDetourMin, directRoute: direct.route };
+      ctx.lastOptimization = { destinationPlaceId: dest.placeId, placeIds: wps.map((w) => w.placeId), explanation, rejected: choice.rejected, dropped, requests, maxDetourMin: args.maxDetourMin, budgetCad: args.budgetCad, directRoute: direct.route };
+      const cost = costOf(ctx, best.route, args.budgetCad);
 
       let t = departMs;
       return {
@@ -380,11 +394,12 @@ export const tools = {
         detourMinutes: Math.max(0, detourOf(best)),
         eta: isoToLocalLabel(best.feasibility.eta, ctx.utcOffsetMin),
         meetsDeadline: best.feasibility.feasible,
+        fuelCost: cost.status === 'estimated' ? { cad: cost.fuelCostCad, withinBudget: cost.withinBudget } : { unknown: cost.missing },
         constraints: report.map(({ constraint, priority, status }) => ({ constraint, priority, status })),
         explanation,
         rejectedCandidates: choice.rejected.slice(0, 6),
         droppedStops: dropped.map((d) => ({ category: d.request?.category, reason: d.reason })),
-        next: 'Call propose_plan with recommendedStops in this order (use their dwellMin and priority) and pass maxDetourMin.',
+        next: 'Call propose_plan with recommendedStops in this order (use their dwellMin and priority) and pass maxDetourMin and budgetCad.',
       };
     },
   },
@@ -438,7 +453,7 @@ export const tools = {
     terminal: true,
     description: 'Submit the final trip plan for the user to review. Call compute_route first. The server re-checks everything and the user must press Confirm before anything is saved.',
     parameters: {
-      type: 'object', additionalProperties: false, required: ['originPlaceId', 'destinationPlaceId', 'stops', 'arriveByLocalTime', 'maxDetourMin', 'objective', 'summary'],
+      type: 'object', additionalProperties: false, required: ['originPlaceId', 'destinationPlaceId', 'stops', 'arriveByLocalTime', 'maxDetourMin', 'budgetCad', 'objective', 'summary'],
       properties: {
         originPlaceId: { type: 'string' },
         destinationPlaceId: { type: 'string' },
@@ -455,7 +470,8 @@ export const tools = {
         },
         arriveByLocalTime: { type: ['string', 'null'] },
         maxDetourMin: { type: ['integer', 'null'] },
-        objective: { type: 'string', enum: OBJECTIVES },
+        budgetCad: BudgetSchema,
+        objective: { type: 'string', enum: OBJECTIVES, description: '"scenic" only if the user asks for a scenic / nice / coastal drive; the server then looks for a real scenic route' },
         summary: { type: 'string', description: 'One or two sentences for the user explaining the plan and any trade-off' },
       },
     },
@@ -465,6 +481,7 @@ export const tools = {
       stops: z.array(z.object({ placeId: PlaceId, dwellMin: z.number().int().min(0).max(240).nullable(), priority: z.enum(['must', 'prefer']) })).max(8),
       arriveByLocalTime: LocalTime.nullable(),
       maxDetourMin: z.number().int().min(0).max(180).nullable(),
+      budgetCad: Budget,
       objective: z.enum(OBJECTIVES),
       summary: z.string().trim().min(1).max(500),
     }),

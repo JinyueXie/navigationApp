@@ -7,8 +7,16 @@ import pinoHttp from 'pino-http';
 import { config } from './config/index.js';
 import { api } from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
+import { useConversationStore } from './ai/orchestrator.js';
+import { createConversationStore } from './services/conversationStore.js';
+import { useEventStore } from './services/disruptions.js';
+import { createEventStore } from './services/eventStore.js';
 
 export function createApp() {
+  // Session state that must survive a restart lives in PostgreSQL (planner conversations, the user's disruption events).
+  useConversationStore(createConversationStore());
+  useEventStore(createEventStore());
+
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);

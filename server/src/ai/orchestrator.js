@@ -18,6 +18,8 @@ import { checkFeasibility } from '../services/planning.js';
 import { constraintReport } from '../services/constraints.js';
 import { predictRange } from '../services/etaModel.js';
 import { notesForPlaces } from '../services/retrieval.js';
+import { planScenic } from '../services/scenic.js';
+import { costOf } from './tools.js';
 
 export const LIMITS = {
   maxSteps: 10,         // model turns per user message (a typical plan needs 4)
@@ -27,14 +29,29 @@ export const LIMITS = {
 };
 
 // ---------------- short-lived conversation (session) context ----------------
-// Kept in memory only, expires after 30 min. Long-term preferences live in the DB.
+// In memory, written through to PostgreSQL when a store is configured (the app does; unit tests do not),
+// so a restart keeps a plan waiting for Confirm. Expires after 30 min. Long-term preferences are separate.
 const conversations = new Map();
 const TTL_MS = 30 * 60_000;
+let store = null;
+export function useConversationStore(s) { store = s; }
 
 export function getConversation(id, userId) {
   const c = conversations.get(id);
   if (!c || c.userId !== userId || Date.now() - c.updatedAt > TTL_MS) return null;
   return c;
+}
+/** Memory first, then the database (e.g. after a server restart). */
+export async function loadConversation(id, userId) {
+  const c = getConversation(id, userId);
+  if (c || !store) return c;
+  const saved = await store.load(id, userId).catch(() => null);
+  if (!saved || Date.now() - saved.updatedAt > TTL_MS) return null;
+  conversations.set(saved.id, saved);
+  return saved;
+}
+export async function saveConversation(c) {
+  if (store) await store.save(c).catch(() => {}); // persistence is best effort: the request itself already worked
 }
 function newConversation(userId) {
   const c = { id: crypto.randomUUID(), userId, messages: [], places: new Map(), pending: null, originalRequest: null, updatedAt: Date.now() };
@@ -69,6 +86,8 @@ const isTransient = (e) => e instanceof AppError && e.status === 502;
  * @param {number} [p.utcOffsetMin]
  * @param {object} [p.activeTrip] trip being navigated, loaded by the server from the DB (trusted):
  *                               { tripId, version, title, arriveBy, destination: place, waypoints: [place] (remaining) }
+ * @param {object} [p.cost]    { price, consumptionLPer100 } for the deterministic fuel-cost estimate (from the DB)
+ * @param {object} [p.scenic]  indexed scenic features (OpenStreetMap import), or null
  * @param {object} [p.log]     { startRun, toolCall, finishRun } persistence hooks
  * @param {number} [p.timeoutMs]
  * @param {() => Date} [p.now]
@@ -78,13 +97,13 @@ export async function runAgent(p) {
   const log = p.log ?? { startRun: async () => null, toolCall: async () => {}, finishRun: async () => {} };
   const started = Date.now();
 
-  let convo = p.conversationId ? getConversation(p.conversationId, p.user.id) : null;
+  let convo = p.conversationId ? await loadConversation(p.conversationId, p.user.id) : null;
   if (!convo) convo = newConversation(p.user.id);
   convo.updatedAt = Date.now();
   if (!convo.originalRequest) convo.originalRequest = p.message;
 
   const base = { conversationId: convo.id, activePreferences: p.prefs };
-  if (!p.model) return { ...base, status: 'fallback', reason: 'AI_DISABLED', message: 'The AI planner is not available. Please plan your trip manually below.' };
+  if (!p.model) { await saveConversation(convo); return { ...base, status: 'fallback', reason: 'AI_DISABLED', message: 'The AI planner is not available. Please plan your trip manually below.' }; }
 
   // Origin comes from the device, never from the model.
   if (p.location) convo.places.set('current_location', { placeId: 'current_location', name: 'Current location', lat: p.location.lat, lng: p.location.lng, source: 'user', types: [] });
@@ -94,6 +113,7 @@ export async function runAgent(p) {
 
   const ctx = {
     maps: p.maps, prefs: p.prefs, places: convo.places, utcOffsetMin: p.utcOffsetMin ?? 0, now,
+    cost: p.cost ?? null, scenic: p.scenic ?? null,
     citations: [], lookups: 0, // retrieval (capability H): passages used in this turn, for citations in the UI
   };
 
@@ -118,6 +138,7 @@ export async function runAgent(p) {
     const latencyMs = Date.now() - started;
     await log.finishRun(runId, { status: result.status, steps: trace.length, usage, latencyMs, errorCode: result.reason ?? null }).catch(() => {});
     convo.updatedAt = Date.now();
+    await saveConversation(convo);
     let citations = [...new Map(ctx.citations.map((c) => [c.noteId, c])).values()];
     // In a text answer, show only the notes the answer actually cites (if it cites any).
     const cited = result.answer ? [...result.answer.matchAll(/\[(N\d{3})\]/g)].map((m) => m[1]) : [];
@@ -235,8 +256,24 @@ async function executeCall(call, ctx, convo) {
 
 /** Deterministic post-processing of a proposed plan: constraint report + alternatives (capability B, light). */
 async function finalizePlan(out, ctx, convo) {
-  const { computed, stops } = out;
-  const { route, feasibility, dest, wps } = computed;
+  const { computed } = out;
+  let { stops } = out;
+  let { route, feasibility, dest, wps } = computed;
+
+  // Scenic objective: look for a REAL different route past viewpoints / coast / parks (deterministic, OSM data).
+  let scenic = null;
+  if (out.objective === 'scenic') {
+    const maxExtraMin = out.maxDetourMin ?? ctx.prefs.max_detour_min ?? 15;
+    scenic = await planScenic({ index: ctx.scenic, maps: ctx.maps, origin: computed.origin, dest, waypoints: wps, fastestRoute: route, maxExtraMin, avoidTolls: ctx.prefs.avoid_tolls === true })
+      .catch((e) => ({ available: false, reason: `Scenic search failed (${e.message}). Showing the fastest route.`, tried: 0 }));
+    if (scenic.available) {
+      const viaAt = scenic.waypoints.indexOf(scenic.via);
+      stops = [...stops.slice(0, viaAt), { placeId: scenic.via.placeId, dwellMin: 0, priority: 'prefer' }, ...stops.slice(viaAt)];
+      wps = scenic.waypoints; route = scenic.route;
+      feasibility = checkFeasibility({ driveS: route.durationS, dwellMinutes: wps.map((w) => w.dwellMin ?? 0), arriveBy: computed.arriveBy, now: ctx.now() });
+      ctx.places.set(scenic.via.placeId, scenic.via);
+    }
+  }
   const plan = {
     summary: out.summary,
     summaryText: humanizeText(out.summary, ctx.places).text,
@@ -250,6 +287,7 @@ async function finalizePlan(out, ctx, convo) {
     originalRequest: convo.originalRequest,
     // Set when this plan changes the trip being navigated: Confirm saves it as a new revision of that trip.
     activeTrip: convo.activeTrip ? { tripId: convo.activeTrip.tripId, version: convo.activeTrip.version } : null,
+    budgetCad: out.budgetCad ?? null,
   };
 
   // Constraint report + "why this route" (capability B). Reuse the optimizer's reasoning when the plan matches it.
@@ -275,6 +313,38 @@ async function finalizePlan(out, ctx, convo) {
   // Local tips for the places in the plan, attached by the server (retrieval; untrusted text, shown with source and date).
   plan.localNotes = notesForPlaces([dest.name, ...plan.waypoints.map((w) => w.name)], ctx.now());
   plan.explanation = matches ? [...opt.explanation] : [];
+
+  // Scenic result, in plain words (with the evidence: share of the route near scenic features, extra time).
+  if (scenic) {
+    plan.scenic = scenic.available
+      ? { available: true, via: scenic.via.name, viaKind: scenic.via.scenicKind, extraMin: scenic.chosen.extraMin, sharePct: Math.round(scenic.chosen.share * 100), fastestSharePct: Math.round(scenic.fastest.share * 100), scenicKm: scenic.chosen.scenicKm, passes: scenic.chosen.passes, tried: scenic.tried, attribution: scenic.attribution }
+      : { available: false, reason: scenic.reason, fastestSharePct: scenic.fastest ? Math.round(scenic.fastest.share * 100) : null, tried: scenic.tried, attribution: scenic.attribution ?? null };
+    plan.explanation.unshift(scenic.available
+      ? `Scenic route via ${scenic.via.name}: ${plan.scenic.sharePct}% of the drive is near the coast, parks or viewpoints (fastest route: ${plan.scenic.fastestSharePct}%), for about ${scenic.chosen.extraMin} min more.`
+      : scenic.reason);
+    plan.constraints.push({ constraint: 'Scenic route', priority: 'prefer', status: scenic.available ? 'met' : 'violated', detail: scenic.available ? `${plan.scenic.sharePct}% scenic vs ${plan.scenic.fastestSharePct}% on the fastest route (+${scenic.chosen.extraMin} min)` : 'No real scenic alternative; fastest route kept' });
+  }
+
+  // Fuel cost and budget: computed here from the route distance, the stored fuel price (with source and date)
+  // and the user's own consumption. Unknown inputs stay unknown.
+  plan.cost = costOf(ctx, route, plan.budgetCad);
+  if (plan.budgetCad != null) {
+    const c = plan.cost;
+    plan.constraints.push({ constraint: `Fuel budget $${plan.budgetCad}`, priority: 'must',
+      status: c.withinBudget == null ? 'unknown' : c.withinBudget ? 'met' : 'violated',
+      detail: c.status === 'estimated' ? `Estimated fuel $${c.fuelCostCad.toFixed(2)} (${c.formula})` : c.note });
+    if (c.withinBudget === false) {
+      for (const [i, w] of wps.entries()) {
+        if (w.category === 'scenic_via') continue;
+        const rest = wps.filter((_, j) => j !== i);
+        try {
+          const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: rest, avoidTolls: ctx.prefs.avoid_tolls === true });
+          const rc = costOf(ctx, r, plan.budgetCad);
+          plan.alternatives.push({ kind: 'skip_stop', skipPlaceId: w.placeId, priority: stops[i]?.priority ?? 'must', label: `Skip ${w.name}: fuel about $${rc.fuelCostCad.toFixed(2)} (${rc.withinBudget ? 'within' : 'still over'} budget)`, feasible: rc.withinBudget });
+        } catch { /* alternative not available */ }
+      }
+    }
+  }
   if (!matches && directRoute) plan.explanation.push(`The stops add ${Math.max(0, Math.round((route.durationS - directRoute.durationS) / 60))} min of driving compared with going straight to ${dest.name}.`);
   if (matches && opt.rejected.length) plan.rejected = opt.rejected.slice(0, 6);
 
@@ -323,6 +393,8 @@ function proposedResult(plan) {
     rejected: plan.rejected ?? [],
     requiresConfirmation: true,
     revisesTripId: plan.activeTrip?.tripId ?? null,
+    cost: plan.cost ?? null,
+    scenic: plan.scenic ?? null,
   };
 }
 
