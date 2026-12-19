@@ -52,3 +52,21 @@ header .status { margin-left: auto; color: #666; font-size: 13px; }
 .history th, .history td { text-align: left; padding: 8px; border-bottom: 1px solid #eee; }
 .settings { display: flex; gap: 24px; margin-bottom: 12px; flex-wrap: wrap; }
 .login { max-width: 360px; margin: 15vh auto; display: grid; gap: 10px; padding: 24px; background: #fff; border-radius: 10px; }
+
+/* AI planner */
+.agent textarea { width: 100%; font: inherit; padding: 8px; border: 1px solid #c9c9c4; border-radius: 6px; resize: vertical; }
+.agent .row { margin-top: 6px; }
+.agent .row .primary { margin-top: 0; width: auto; flex: 1; }
+.examples { display: grid; gap: 2px; margin-top: 6px; }
+.examples .link { text-align: left; font-size: 13px; padding: 2px 0; }
+.bubble { margin-top: 10px; padding: 10px; background: #f1f5fe; border-radius: 8px; }
+.bubble p { margin: 0 0 6px; }
+.bubble .big { font-size: 18px; font-weight: 600; margin-top: 6px; }
+.plan-stops { padding-left: 18px; margin: 6px 0; }
+.conflict ul { margin: 4px 0; padding-left: 18px; font-size: 13px; }
+.fallback { margin-top: 10px; padding: 10px; background: #fff1d6; border-radius: 8px; }
+.trace { font-size: 12px; padding-left: 18px; color: #444; }
+.trace .error { color: #b3261e; }
+.meta { margin-top: 8px; }
+.divider { font-size: 12px; text-transform: uppercase; color: #888; text-align: center; border-bottom: 1px solid #e3e3df; line-height: 0; margin: 22px 0 14px; }
+.divider span { background: #fff; padding: 0 8px; }

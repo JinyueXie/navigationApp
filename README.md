@@ -3,7 +3,7 @@
 Take-home assessment for Hariat Technologies (Associate AI Engineer).
 Stack: **React + Leaflet** · **Node.js + Express** · **PostgreSQL 16** · **OpenAI API** · **Google Maps Platform** (or a clearly labelled simulated provider).
 
-> Status: Day 1 foundation complete — schema, REST API, maps adapter, model adapter, location handling, map, multi-stop routing, trip history with deletion, CI tests.
+> Status: Day 2 — AI trip-planning agent (capability A) added on top of the Day 1 foundation.
 
 ## Quick start
 
@@ -24,7 +24,8 @@ cd server && npm install && npm run dev      # http://localhost:4000/api/health
 cd client && npm install && npm run dev      # http://localhost:5173
 ```
 
-Sign in with any email (dev login). To reset the database: `docker compose down -v && docker compose up -d db`.
+Sign in with any email (dev login).
+If you already have PostgreSQL installed locally on port 5432, this project maps Docker's database to port 5433 to avoid a conflict. To reset the database: `docker compose down -v && docker compose up -d db`.
 
 ### Using real Google Maps data
 In `server/.env` set `MAPS_PROVIDER=google` and `GOOGLE_MAPS_API_KEY=…`, with **Places API (New)** and **Routes API** enabled on the key. Restrict the key by API. With `MAPS_PROVIDER=mock` every place and route is **simulated** and labelled that way in the UI.
@@ -38,7 +39,11 @@ cd server && npm test     # unit (planning/geo) + integration (API + real Postgr
 ```
 Integration tests need the database running and `DATABASE_URL` set. GitHub Actions runs everything on every push (`.github/workflows/ci.yml`).
 
-Fault injection for demos: `MOCK_FAIL=route npm run dev` (also `geocode`, `nearby`) simulates a provider outage.
+Fault injection for demos (PowerShell: `$env:MOCK_FAIL="route"; npm run dev`):
+- `MOCK_FAIL=route|geocode|nearby` → provider outage
+- `MOCK_FLAKY=nearby` → first call fails, the agent's bounded retry recovers
+
+Real-model check: `npm run ai:smoke` (or `npm run ai:smoke -- "your request"`) runs the planner once against OpenAI with simulated maps.
 
 ## Project layout
 ```
@@ -62,7 +67,11 @@ docs/               ARCHITECTURE.md · DATABASE.md · API.md
 | Multi-stop route, distance, ETA, deadline feasibility | Constraint conflict | ✅ deterministic check |
 | Provider outage → clear error, stops preserved | Provider/model outage | ✅ routing (AI on Day 2) |
 | Trip history: view, delete one, delete all, retention setting | — (baseline) | ✅ |
-| Preferences API: set, inspect, delete | Personalization control | ✅ API |
+| Preferences API: set, inspect, delete | Personalization control | ✅ API; active preferences shown in AI panel |
+| **AI trip-planning agent** (OpenAI function calling, strict schemas, tool allow-list, zod validation, bounded retries, confirm-before-save) | Ambiguous request, Mid-trip change | ✅ |
+| Deterministic deadline check + alternatives (skip optional stop / later arrival) | Constraint conflict | ✅ |
+| Place descriptions handled as untrusted data | Untrusted place content | ✅ |
+| AI timeout / error → manual fallback, text preserved | Provider/model outage | ✅ |
 
 ## Mocked / simulated components
 - `MAPS_PROVIDER=mock`: places around St. John's, NL with approximate coordinates; route time = straight line × 1.3 at 40 km/h; **no live traffic**.

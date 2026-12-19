@@ -127,3 +127,43 @@ describe('preferences', () => {
     await request(app).put('/api/preferences/religion').set(auth()).send({ value: 'x' }).expect(400);
   });
 });
+
+describe('AI planner endpoints (scripted model, real DB)', () => {
+  test('AI disabled -> fallback keeps the request', async () => {
+    const r = await request(app).post('/api/agent/plan').set(auth()).send({ message: 'Take me to the mall', location: origin });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ status: 'fallback', reason: 'AI_DISABLED' });
+  });
+
+  test('plan -> confirm saves the trip, logs the run, links it, and records the agent as author', async () => {
+    const express = (await import('express')).default;
+    const { agentRouter } = await import('../src/routes/agent.js');
+    const { requireAuth } = await import('../src/middleware/auth.js');
+    const { errorHandler } = await import('../src/middleware/errors.js');
+    const { createScriptedAdapter } = await import('../src/ai/modelAdapter.js');
+    const { query } = await import('../src/db/pool.js');
+
+    const model = createScriptedAdapter([
+      { tools: [{ tool: 'geocode_place', args: { query: 'Avalon Mall' } }, { tool: 'search_nearby_places', args: { nearPlaceId: 'current_location', searches: [{ category: 'gas_station', requireAccessibleParking: false }] } }] },
+      { tool: 'propose_plan', args: { destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: null, priority: 'must' }], arriveByLocalTime: null, objective: 'fastest', summary: 'Gas then mall.' } },
+    ]);
+    const ai = express().use(express.json()).use(requireAuth).use('/agent', agentRouter({ model })).use(errorHandler);
+
+    const plan = await request(ai).post('/agent/plan').set(auth()).send({ message: 'Avalon Mall, stop for gas. My email is a@b.com', location: origin, utcOffsetMin: -210 });
+    expect(plan.body.status).toBe('proposed');
+
+    const key = crypto.randomUUID();
+    const c1 = await request(ai).post('/agent/confirm').set(auth()).set('Idempotency-Key', key).send({ conversationId: plan.body.conversationId });
+    expect(c1.status).toBe(201);
+    expect(c1.body.trip.stops.map((s) => s.label)).toEqual(['Current location', 'Kenmount Fuel (simulated)', 'Avalon Mall']);
+    const c2 = await request(ai).post('/agent/confirm').set(auth()).set('Idempotency-Key', key).send({ conversationId: plan.body.conversationId });
+    expect(c2.body.trip.id).toBe(c1.body.trip.id); // double-tap safe
+
+    const { rows: [rev] } = await query('SELECT author FROM trip_revisions WHERE trip_id=$1', [c1.body.trip.id]);
+    expect(rev.author).toBe('agent');
+    const { rows: [runRow] } = await query('SELECT status, trip_id, request_redacted, steps FROM agent_runs WHERE trip_id=$1', [c1.body.trip.id]);
+    expect(runRow).toMatchObject({ status: 'succeeded', steps: 3 });
+    expect(runRow.request_redacted).toContain('[email]');
+    expect(runRow.request_redacted).not.toContain('a@b.com');
+  });
+});

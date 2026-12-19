@@ -1,0 +1,252 @@
+// Agentic trip-planning orchestrator (capability A).
+//
+//   user text ──► model proposes a tool call ──► server validates (allow-list + zod)
+//        ▲                                            │
+//        └──── tool result (sanitized) ◄── server executes (bounded retries)
+//
+// The loop ends when the model calls a terminal tool (ask_clarification / propose_plan),
+// or a safety limit is hit (steps, errors, time). Any AI failure returns status "fallback"
+// so the UI switches to the manual planner and keeps the user's text.
+import crypto from 'node:crypto';
+import { tools, openAiToolDefs } from './tools.js';
+import { PROMPT_VERSION, systemPrompt } from './prompts.js';
+import { ModelTimeoutError } from './modelAdapter.js';
+import { AppError } from '../lib/errors.js';
+import { redactText, redactValue } from '../lib/redact.js';
+import { isoToLocalLabel } from '../lib/time.js';
+import { checkFeasibility } from '../services/planning.js';
+
+export const LIMITS = {
+  maxSteps: 10,         // model turns per user message (a typical plan needs 4)
+  maxToolErrors: 4,     // invalid/rejected/failed tool calls per user message
+  toolRetries: 2,       // extra attempts for transient provider errors
+  retryBaseMs: 150,
+};
+
+// ---------------- short-lived conversation (session) context ----------------
+// Kept in memory only, expires after 30 min. Long-term preferences live in the DB.
+const conversations = new Map();
+const TTL_MS = 30 * 60_000;
+
+export function getConversation(id, userId) {
+  const c = conversations.get(id);
+  if (!c || c.userId !== userId || Date.now() - c.updatedAt > TTL_MS) return null;
+  return c;
+}
+function newConversation(userId) {
+  const c = { id: crypto.randomUUID(), userId, messages: [], places: new Map(), pending: null, originalRequest: null, updatedAt: Date.now() };
+  conversations.set(c.id, c);
+  return c;
+}
+setInterval(() => {
+  for (const [id, c] of conversations) if (Date.now() - c.updatedAt > TTL_MS) conversations.delete(id);
+}, 60_000).unref();
+
+// ---------------- helpers ----------------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function withTimeout(promise, ms) {
+  let t;
+  return Promise.race([promise, new Promise((_, rej) => { t = setTimeout(() => rej(new ModelTimeoutError(ms)), ms); })])
+    .finally(() => clearTimeout(t));
+}
+
+const isTransient = (e) => e instanceof AppError && e.status === 502;
+
+/**
+ * @param {object} p
+ * @param {object} p.model     model adapter (chat)
+ * @param {object} p.maps      maps adapter
+ * @param {object} p.user      { id }
+ * @param {object} p.prefs     { key: value } explicit preferences
+ * @param {string} p.message   user text
+ * @param {string} [p.conversationId]
+ * @param {string} [p.selectedPlaceId]  user tapped a clarification option
+ * @param {{lat:number,lng:number}} [p.location]
+ * @param {number} [p.utcOffsetMin]
+ * @param {object} [p.log]     { startRun, toolCall, finishRun } persistence hooks
+ * @param {number} [p.timeoutMs]
+ * @param {() => Date} [p.now]
+ */
+export async function runAgent(p) {
+  const now = p.now ?? (() => new Date());
+  const log = p.log ?? { startRun: async () => null, toolCall: async () => {}, finishRun: async () => {} };
+  const started = Date.now();
+
+  let convo = p.conversationId ? getConversation(p.conversationId, p.user.id) : null;
+  if (!convo) convo = newConversation(p.user.id);
+  convo.updatedAt = Date.now();
+  if (!convo.originalRequest) convo.originalRequest = p.message;
+
+  const base = { conversationId: convo.id, activePreferences: p.prefs };
+  if (!p.model) return { ...base, status: 'fallback', reason: 'AI_DISABLED', message: 'The AI planner is not available. Please plan your trip manually below.' };
+
+  // Origin comes from the device, never from the model.
+  if (p.location) convo.places.set('current_location', { placeId: 'current_location', name: 'Current location', lat: p.location.lat, lng: p.location.lng, source: 'user', types: [] });
+
+  const ctx = {
+    maps: p.maps, prefs: p.prefs, places: convo.places, utcOffsetMin: p.utcOffsetMin ?? 0, now,
+  };
+
+  // Build the user turn. A tapped option is sent as a verified placeId, not free text.
+  let userText = p.message;
+  if (p.selectedPlaceId) {
+    const chosen = convo.places.get(p.selectedPlaceId);
+    if (!chosen) throw new AppError(400, 'BAD_REQUEST', 'Selected option is not part of this conversation');
+    userText = `I choose ${chosen.name} (placeId ${chosen.placeId}).${p.message ? ' ' + p.message : ''}`;
+  }
+  convo.messages.push({ role: 'user', content: userText });
+
+  const system = { role: 'system', content: systemPrompt({ prefs: p.prefs, hasLocation: convo.places.has('current_location'), localTimeLabel: isoToLocalLabel(now().toISOString(), ctx.utcOffsetMin) }) };
+  const runId = await log.startRun({ model: p.model.model, promptVersion: PROMPT_VERSION, request: redactText(userText) }).catch(() => null);
+  convo.lastRunId = runId;
+
+  const usage = { input: 0, output: 0 };
+  let toolErrors = 0;
+  const trace = []; // returned to the client for transparency (no coordinates)
+
+  const finish = async (result) => {
+    const latencyMs = Date.now() - started;
+    await log.finishRun(runId, { status: result.status, steps: trace.length, usage, latencyMs, errorCode: result.reason ?? null }).catch(() => {});
+    convo.updatedAt = Date.now();
+    return { ...base, ...result, trace, usage, latencyMs };
+  };
+
+  for (let step = 1; step <= LIMITS.maxSteps; step++) {
+    let res;
+    try {
+      res = await withTimeout(p.model.chat({ messages: [system, ...convo.messages], tools: openAiToolDefs }), p.timeoutMs ?? 10_000);
+    } catch (e) {
+      const timeout = e instanceof ModelTimeoutError || e?.code === 'MODEL_TIMEOUT';
+      return finish({
+        status: 'fallback', reason: timeout ? 'MODEL_TIMEOUT' : 'MODEL_UNAVAILABLE',
+        message: timeout ? 'The AI took too long to respond. Your request is kept — you can plan it manually below.' : 'The AI service is unavailable. Your request is kept — you can plan it manually below.',
+      });
+    }
+    usage.input += res.usage.input; usage.output += res.usage.output;
+    convo.messages.push(res.message);
+
+    // Plain text with no tool call: treat as a question to the user.
+    if (!res.toolCalls.length) {
+      return finish({ status: 'clarify', question: res.message.content ?? 'Could you clarify your request?', options: [] });
+    }
+
+    let terminal = null;
+    for (const call of res.toolCalls) {
+      const t0 = Date.now();
+      const outcome = await executeCall(call, ctx, convo);
+      trace.push({ step, tool: call.name, args: redactValue(outcome.args ?? null), status: outcome.status, attempts: outcome.attempts, ms: Date.now() - t0, error: outcome.error });
+      await log.toolCall(runId, { step, tool: call.name, args: redactValue(outcome.args ?? call.rawArgs), status: outcome.status, attempt: outcome.attempts, latencyMs: Date.now() - t0, error: outcome.error }).catch(() => {});
+
+      convo.messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(outcome.status === 'ok' ? outcome.modelView : { error: outcome.error }) });
+      if (outcome.status !== 'ok') toolErrors++;
+      if (outcome.status === 'ok' && outcome.terminal) terminal = outcome;
+    }
+
+    if (terminal) return finish(terminal.result);
+    if (toolErrors >= LIMITS.maxToolErrors) {
+      return finish({ status: 'fallback', reason: 'TOO_MANY_TOOL_ERRORS', message: 'I could not complete the plan reliably. Please plan this trip manually below.' });
+    }
+  }
+  return finish({ status: 'fallback', reason: 'STEP_LIMIT', message: 'The plan took too many steps. Please plan this trip manually below.' });
+}
+
+/** Validate and execute one tool call. Never throws. */
+async function executeCall(call, ctx, convo) {
+  const tool = Object.hasOwn(tools, call.name) ? tools[call.name] : null;
+  if (!tool) return { status: 'rejected', attempts: 0, error: `Tool "${call.name}" is not allowed. Available tools: ${Object.keys(tools).join(', ')}` };
+
+  let raw;
+  try { raw = JSON.parse(call.rawArgs || '{}'); } catch { return { status: 'invalid_args', attempts: 0, error: 'Arguments were not valid JSON' }; }
+  const parsed = tool.schema.safeParse(raw);
+  if (!parsed.success) {
+    const msg = parsed.error.issues.map((i) => `${i.path.join('.') || 'args'}: ${i.message}`).join('; ');
+    return { status: 'invalid_args', attempts: 0, args: raw, error: `Invalid arguments — ${msg}` };
+  }
+  const args = parsed.data;
+
+  // Material change gate: saving is only ever done by the user's Confirm button.
+  if (tool.requiresConfirmation) {
+    if (!convo.pending) return { status: 'error', attempts: 0, args, error: 'Nothing to save yet. Call propose_plan first.' };
+    return { status: 'ok', attempts: 0, args, terminal: true, result: proposedResult(convo.pending), modelView: { awaitingUserConfirmation: true } };
+  }
+
+  let attempts = 0;
+  for (;;) {
+    attempts++;
+    try {
+      const out = await tool.run(args, ctx);
+      if (call.name === 'ask_clarification') {
+        return { status: 'ok', attempts, args, terminal: true, modelView: { asked: true }, result: { status: 'clarify', question: out.question, options: out.options } };
+      }
+      if (call.name === 'propose_plan') {
+        const plan = await finalizePlan(out, ctx, convo);
+        convo.pending = plan;
+        return { status: 'ok', attempts, args, terminal: true, modelView: { proposed: true }, result: proposedResult(plan) };
+      }
+      return { status: 'ok', attempts, args, modelView: out };
+    } catch (e) {
+      if (isTransient(e) && attempts <= LIMITS.toolRetries) { await sleep(LIMITS.retryBaseMs * attempts); continue; }
+      return { status: 'error', attempts, args, error: e.message ?? 'Tool failed' };
+    }
+  }
+}
+
+/** Deterministic post-processing of a proposed plan: constraint report + alternatives (capability B, light). */
+async function finalizePlan(out, ctx, convo) {
+  const { computed, stops } = out;
+  const { route, feasibility, dest, wps } = computed;
+  const plan = {
+    summary: out.summary,
+    objective: out.objective,
+    arriveBy: computed.arriveBy ?? null,
+    origin: computed.origin,
+    destination: dest,
+    waypoints: wps.map((w, i) => ({ ...w, priority: stops[i].priority })),
+    route, feasibility,
+    alternatives: [],
+    originalRequest: convo.originalRequest,
+  };
+
+  if (feasibility.feasible === false) {
+    const lateMin = Math.ceil(-feasibility.slackS / 60);
+    plan.alternatives.push({ kind: 'later_deadline', label: `Keep all stops and arrive about ${lateMin} min later (${isoToLocalLabel(feasibility.eta, ctx.utcOffsetMin)})` });
+    // Try dropping optional stops first, then any stop, recomputing with the provider each time.
+    const order = [...wps.keys()].sort((a, b) => (stops[a].priority === 'prefer' ? -1 : 1) - (stops[b].priority === 'prefer' ? -1 : 1));
+    for (const i of order.slice(0, 3)) {
+      const rest = wps.filter((_, j) => j !== i);
+      try {
+        const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: rest, avoidTolls: ctx.prefs.avoid_tolls === true });
+        const f = checkFeasibility({ driveS: r.durationS, dwellMinutes: rest.map((w) => w.dwellMin), arriveBy: computed.arriveBy, now: ctx.now() });
+        plan.alternatives.push({
+          kind: 'skip_stop', skipPlaceId: wps[i].placeId, priority: stops[i].priority,
+          label: `Skip ${wps[i].name}: ${f.feasible ? 'arrives on time' : 'still late'} (ETA ${isoToLocalLabel(f.eta, ctx.utcOffsetMin)})`,
+          feasible: f.feasible,
+        });
+      } catch { /* alternative not available; skip */ }
+    }
+  }
+  return plan;
+}
+
+/** Client-facing view of a plan (coordinates included for the map; provenance labelled). */
+function proposedResult(plan) {
+  const place = (p) => ({ placeId: p.placeId, label: p.name, address: p.address ?? null, lat: p.lat, lng: p.lng, source: p.source, category: p.category ?? null, dwellMin: p.dwellMin ?? null, priority: p.priority ?? null });
+  return {
+    status: 'proposed',
+    summary: plan.summary,
+    plan: {
+      objective: plan.objective,
+      arriveBy: plan.arriveBy,
+      origin: place(plan.origin),
+      destination: place(plan.destination),
+      waypoints: plan.waypoints.map(place),
+    },
+    route: plan.route,
+    feasibility: plan.feasibility,
+    alternatives: plan.alternatives,
+    requiresConfirmation: true,
+  };
+}
+
+export const _test = { conversations };

@@ -45,19 +45,39 @@ export function createOpenAIAdapter({ apiKey, model, timeoutMs }) {
   };
 }
 
-/** Scripted adapter for tests and the eval suite: returns queued responses in order. */
+/**
+ * Scripted adapter for tests and the eval suite (reproducible, no network, no cost).
+ * Each queued item is one model turn:
+ *   { tool: 'geocode_place', args: {...} }      -> one tool call
+ *   { tools: [{tool, args}, ...] }              -> several tool calls
+ *   { content: 'text' }                         -> plain reply
+ *   'TIMEOUT' | 'HANG' | 'ERROR'                -> failure modes
+ *   (messages) => item                          -> computed from the conversation so far
+ */
 export function createScriptedAdapter(responses = []) {
   const queue = [...responses];
-  return {
+  let n = 0;
+  const adapter = {
     name: 'scripted',
     model: 'scripted-v1',
-    async chat() {
-      const next = queue.shift();
+    calls: [],
+    async chat({ messages }) {
+      adapter.calls.push(messages);
+      let next = queue.shift();
+      if (typeof next === 'function') next = next(messages);
       if (!next) throw new ModelUnavailableError('Scripted adapter exhausted');
       if (next === 'TIMEOUT') throw new ModelTimeoutError(config.AI_TIMEOUT_MS);
-      return { message: next.message ?? { role: 'assistant', content: next.content ?? '' }, toolCalls: next.toolCalls ?? [], usage: { input: 0, output: 0 }, model: 'scripted-v1', latencyMs: 1 };
+      if (next === 'HANG') return new Promise(() => {});
+      if (next === 'ERROR') throw new ModelUnavailableError('Scripted model error');
+      const list = next.tools ?? (next.tool ? [{ tool: next.tool, args: next.args, raw: next.raw }] : []);
+      const toolCalls = list.map((t) => ({ id: `call_${++n}`, name: t.tool, rawArgs: t.raw ?? JSON.stringify(t.args ?? {}) }));
+      const message = toolCalls.length
+        ? { role: 'assistant', content: null, tool_calls: toolCalls.map((t) => ({ id: t.id, type: 'function', function: { name: t.name, arguments: t.rawArgs } })) }
+        : { role: 'assistant', content: next.content ?? '' };
+      return { message, toolCalls, usage: { input: 100, output: 20 }, model: 'scripted-v1', latencyMs: 1 };
     },
   };
+  return adapter;
 }
 
 export const model = config.OPENAI_API_KEY && config.OPENAI_MODEL

@@ -11,6 +11,7 @@ import { idempotent } from '../middleware/idempotency.js';
 import { AppError } from '../lib/errors.js';
 import { GeocodeBody, NearbyBody, RouteBody, CreateTripBody, IdParam, PrefParam, PrefBody } from '../lib/schemas.js';
 import * as trips from '../services/tripService.js';
+import { agentRouter } from './agent.js';
 
 export const api = Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -69,6 +70,9 @@ api.delete('/me', wrap(async (req, res) => {
   await query('DELETE FROM users WHERE id = $1', [req.user.id]);
   res.status(204).end();
 }));
+
+// ---------- AI planner ----------
+api.use('/agent', agentRouter());
 
 // ---------- places & routing ----------
 const mapsLimiter = rateLimit({ windowMs: 60_000, limit: 60, keyGenerator: (req) => req.user.id, standardHeaders: 'draft-7', legacyHeaders: false });

@@ -21,8 +21,18 @@ const PLACES = [
 const AVG_SPEED_MS = 40_000 / 3600; // 40 km/h urban average
 const ROAD_FACTOR = 1.3;            // straight line -> road distance
 
-// Fault injection for demos/tests: MOCK_FAIL=geocode|nearby|route
-const shouldFail = (op) => (process.env.MOCK_FAIL ?? '').split(',').includes(op);
+// Fault injection for demos/tests:
+//   MOCK_FAIL=geocode|nearby|route   -> always fails (outage)
+//   MOCK_FLAKY=geocode|nearby|route  -> fails the 1st call, succeeds on retry (shows bounded-retry recovery)
+const flakyCount = {};
+const shouldFail = (op) => {
+  if ((process.env.MOCK_FAIL ?? '').split(',').includes(op)) return true;
+  if ((process.env.MOCK_FLAKY ?? '').split(',').includes(op)) {
+    flakyCount[op] = (flakyCount[op] ?? 0) + 1;
+    return flakyCount[op] % 2 === 1;
+  }
+  return false;
+};
 
 const toPlace = (p) => ({ provider: 'mock', source: 'simulated', description: null, accessibility: null, ...p });
 
@@ -32,8 +42,10 @@ export function createMockAdapter() {
 
     async geocode(text) {
       if (shouldFail('geocode')) throw upstream('Simulated geocoding outage');
-      const q = text.toLowerCase().trim();
-      const words = q.split(/\s+/).filter((w) => w.length > 2);
+      // Ignore filler words the way a real geocoder would ("the mall near me" -> "mall").
+      const STOP = new Set(['the', 'a', 'an', 'to', 'at', 'in', 'on', 'near', 'me', 'my', 'nearest', 'closest', 'take', 'go', 'please']);
+      const q = text.toLowerCase().replace(/[^a-z0-9' ]/g, ' ').trim();
+      const words = q.split(/\s+/).filter((w) => w.length > 2 && !STOP.has(w));
       return PLACES.filter((p) => {
         const hay = `${p.name} ${p.address} ${p.types.join(' ')}`.toLowerCase().replace(/_/g, ' ');
         return hay.includes(q) || (words.length && words.every((w) => hay.includes(w)));

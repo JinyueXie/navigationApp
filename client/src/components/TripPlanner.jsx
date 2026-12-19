@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { PlaceSearch, SourceBadge } from './PlaceSearch.jsx';
 import { MapView } from './MapView.jsx';
+import { AgentPanel } from './AgentPanel.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
 
 // Manual (non-AI) trip planner. This is also the fallback UI when the AI is unavailable.
@@ -16,6 +17,7 @@ export function TripPlanner({ geo, simulated }) {
   const [error, setError] = useState(null);
   // One idempotency key per draft: double-clicking "Save" cannot create two trips.
   const [idemKey, setIdemKey] = useState(() => crypto.randomUUID());
+  const [aiPreview, setAiPreview] = useState(null); // AI-proposed route shown on the map (not saved)
 
   // Use current location as origin when permission is granted.
   useEffect(() => {
@@ -53,11 +55,23 @@ export function TripPlanner({ geo, simulated }) {
     finally { setBusy(false); }
   }
 
+  // "Edit manually": copy the AI plan into the manual form (the user stays in control).
+  function loadPlan(p) {
+    const toRef = (x) => ({ ...(x.placeId && x.placeId !== 'current_location' ? { placeId: x.placeId } : {}), label: x.label, address: x.address, lat: x.lat, lng: x.lng, source: x.source, ...(x.category ? { category: x.category, dwellMin: x.dwellMin } : {}) });
+    setOrigin(toRef(p.origin));
+    setDestination(toRef(p.destination));
+    setWaypoints(p.waypoints.map(toRef));
+    if (p.arriveBy) { const d = new Date(p.arriveBy); setArriveBy(`${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`); }
+    setAiPreview(null);
+  }
+
   const move = (i, d) => setWaypoints((w) => { const c = [...w]; [c[i], c[i + d]] = [c[i + d], c[i]]; return c; });
 
   return (
     <div className="planner">
       <aside className="panel">
+        <AgentPanel location={geo.position} onPreview={setAiPreview} onUseManually={loadPlan} />
+        <h2 className="divider"><span>or plan manually</span></h2>
         <section>
           <h3>Start</h3>
           {origin ? (
@@ -129,7 +143,7 @@ export function TripPlanner({ geo, simulated }) {
         )}
         {simulated && <p className="sim-banner">Maps provider is in SIMULATED mode — places and times are demo data.</p>}
       </aside>
-      <MapView stops={stops} polyline={plan?.route.polyline} me={geo.position} />
+      <MapView stops={aiPreview && !plan ? aiPreview.stops : stops} polyline={plan ? plan.route.polyline : aiPreview?.polyline} me={geo.position} />
     </div>
   );
 }

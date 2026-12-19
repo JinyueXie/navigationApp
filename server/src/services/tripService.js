@@ -17,7 +17,7 @@ export async function planRoute({ origin, destination, waypoints = [], departAt,
   return { route, feasibility };
 }
 
-export async function createTrip(user, body) {
+export async function createTrip(user, body, { author = 'user', reason = 'Initial plan' } = {}) {
   // Never trust a client-provided route: recompute server-side.
   const { route, feasibility } = await planRoute(body);
   const stops = [
@@ -45,8 +45,8 @@ export async function createTrip(user, body) {
       );
     }
     await c.query(
-      `INSERT INTO trip_revisions (trip_id, version, author, reason, plan, confirmed) VALUES ($1, 1, 'user', 'Initial plan', $2, true)`,
-      [trip.id, { stops, objective: body.objective, arriveBy: body.arriveBy ?? null }],
+      `INSERT INTO trip_revisions (trip_id, version, author, reason, plan, confirmed) VALUES ($1, 1, $3, $4, $2, true)`,
+      [trip.id, { stops, objective: body.objective, arriveBy: body.arriveBy ?? null }, author, reason],
     );
     return { ...(await getTrip(user, trip.id, c)), route, feasibility };
   });
