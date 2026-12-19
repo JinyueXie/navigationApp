@@ -65,7 +65,7 @@ Without an OpenAI key the app runs in manual mode, which is also the AI fallback
 ```bash
 cd server
 npm test               # 168 tests: unit (planning, geo, navigation, place resolution, auth crypto), orchestrator scenarios, API + auth + real PostgreSQL, eval gate
-npm run eval           # 27 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
+npm run eval           # 28 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
 npm run eval:openai    # same cases with the real model (a few cents) -> adds a column to docs/EVAL_RESULTS.md
 npm run ai:smoke       # one real-model run with the full trace (simulated maps)
 npm run maps:check     # checks the configured maps provider (geocode, nearby, route)
@@ -76,7 +76,7 @@ Browser end-to-end tests (Playwright; simulated maps + a keyless scripted model,
 ```bash
 cd client
 npx playwright install chromium   # once
-npm run test:e2e                  # 3 key journeys; starts its own API (:4100) and web app (:5174)
+npm run test:e2e                  # 4 key journeys; starts its own API (:4100) and web app (:5174); busy ports: set E2E_API_PORT / E2E_WEB_PORT
 ```
 Integration tests need the database and `DATABASE_URL`. GitHub Actions runs everything on every push: unit + integration tests, then the E2E job (Playwright report uploaded on failure).
 
