@@ -57,10 +57,15 @@ Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIR
 | GET | `/admin/security-events?userId=&type=` | Admin: security audit log |
 | POST | `/places/geocode` | Resolve text to verified navigation targets + a `resolution` decision (`unique` / `multiple` / `none`) |
 | POST | `/places/nearby` | Category search (allow-listed categories) near a point |
-| POST | `/routes` | Compute a multi-stop route + deadline feasibility (no save) |
-| POST | `/agent/plan` | AI planner: `{message, conversationId?, selectedPlaceId?, location?, utcOffsetMin, inputMode?, activeTrip?}` → `clarify` / `proposed` / `fallback`. `activeTrip: {tripId, remainingPlaceIds?}` while navigating a saved trip: the server loads it (404 if not yours) and the proposal carries `revisesTripId` |
+| POST | `/routes` | Compute a multi-stop route + deadline feasibility (no save), plus `cost` (fuel estimate, see below) |
+| GET | `/fuel-prices` | `?fuelType=&lat=&lng=` → `{price}`: your own price (≤ 14 days, `source:"user"`, unverified), else the Statistics Canada monthly average for St. John's (`source:"statcan"`, verified, with `period`, `asOf` release date, `sourceRef` vector, `sourceUrl`), else `{status:"unknown", reason}` |
+| PUT | `/fuel-prices` | `{fuelType, centsPerLitre (50–500)}` → store the price you pay (used only for you) |
+| DELETE | `/fuel-prices` | Remove your own prices |
+| POST | `/cost-estimate` | `{distanceM, budgetCad?, near?}` → `{cost}` recomputed with your current price and consumption |
+| GET | `/road-events` | Real road closures / roadwork from 511 NL: `{status: live / cached / unavailable / off, provider, fetchedAt, events}` (`off` = no key) |
+| POST | `/agent/plan` | AI planner: `{message, conversationId?, selectedPlaceId?, location?, utcOffsetMin, inputMode?, activeTrip?}` → `clarify` / `proposed` / `fallback`. A proposal includes `cost` (fuel estimate and budget check) and, for `objective:"scenic"`, `scenic` (`available`, `via`, `sharePct` vs `fastestSharePct`, `extraMin`, `passes`, OSM attribution, or the reason there is none). `activeTrip: {tripId, remainingPlaceIds?}` while navigating a saved trip: the server loads it (404 if not yours) and the proposal carries `revisesTripId` |
 | POST | `/agent/confirm` | Save the proposed AI plan — **requires `Idempotency-Key`**. New trip → `201 {trip, revised:false, version:1}`; change to the active trip → `200 {trip, revised:true, version:2}` (new `trip_revisions` row; `409 CONFLICT` if the trip changed meanwhile; same key replays the same answer) |
-| POST | `/navigation/update` | Live progress: `{position, accuracyM, polyline, routeDurationS, remainingDwellS, offRouteStreak}` → off-route, reroute flag, ETA range, `weather` summary, and `disruptionsAhead` (simulated, user and provider-weather events, each with `source`, `verified`, `provider`, `area`, `delayS`). Position is not stored |
+| POST | `/navigation/update` | Live progress: `{position, accuracyM, polyline, routeDurationS, remainingDwellS, offRouteStreak}` → off-route, reroute flag, ETA range, `weather` summary, `roadEvents` (511 NL feed status), and `disruptionsAhead` (simulated, user, provider-weather and 511 NL events, each with `source`, `verified`, `provider`, `area`, `delayS`). Position is not stored |
 | GET | `/trips` | Trip history (`?limit=&before=`) |
 | POST | `/trips` | Save a trip — **requires `Idempotency-Key`** |
 | GET / DELETE | `/trips/:id` | View or delete one trip |
@@ -79,7 +84,9 @@ Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIR
 | POST | `/voice/transcribe` | `{audio (base64 16 kHz mono WAV, ≤ ~2 MB), hints?}` → `{text, model, audioStored: false}` (voice rate tier) |
 | POST | `/vision/sign` | `{image (data URL: JPEG/PNG/WebP, ≤ ~4 MB), hint?, at?, utcOffsetMin}` → transcription + deterministic interpretation (vision rate tier) |
 
-`type` for simulated/reported disruptions ∈ `road_closure, congestion, severe_weather`; provider weather events are `weather_alert` or `weather_conditions`. Voice, vision and disruption state are never written to the database; audio and images are processed in memory only.
+`type` for simulated/reported disruptions ∈ `road_closure, congestion, severe_weather`; provider weather events are `weather_alert` or `weather_conditions`. 511 NL events are `road_closure` (blocking when fully closed), `roadwork` or `incident`, with `source:"provider"`, `verified:true`, `provider:"511 Newfoundland and Labrador"`. Simulated and user-reported events are stored in PostgreSQL (`disruption_events`) for up to 1 hour so they survive a restart. Voice and vision input are never written to the database; audio and images are processed in memory only.
+
+**Fuel cost (`cost`).** Computed by the server, never by the model: `fuelCostCad = km × L/100 km ÷ 100 × ¢/L ÷ 100`. Fields: `status` (`estimated` / `unknown`), `missing` (`fuel_price`, `fuel_consumption`), `distanceKm`, `litres`, `fuelCostCad`, `budgetCad`, `withinBudget`, `formula`, `price` (with source and date), `consumption` (from the `fuel_consumption_l_per_100km` preference), `notIncluded: ["tolls","parking"]`.
 
 ### POST /places/geocode
 ```http

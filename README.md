@@ -13,15 +13,15 @@ Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (ve
 | Verified place search; ambiguity → user chooses | **Ambiguous request** | `tools.js` `geocode_place`, `ask_clarification` |
 | Multi-stop route, distance, ETA, map | — (baseline) | `routes/index.js`, `MapView.jsx` |
 | **A. AI trip-planning agent**: strict schemas, tool allow-list, zod validation, bounded retries, failed-tool recovery, confirm-before-save; **changes while navigating** (the active trip + current/simulated position go to the planner; on Confirm the live route is replaced and saved as trip revision v2, idempotent, version-checked) | **Ambiguous request**, **Mid-trip change** | `server/src/ai/`, `routes/agent.js`, `tripService.reviseTrip` |
-| **B. Constraints & optimization**: must/prefer, deadline, max detour, opening hours, fuel type, accessible parking, stop-order optimization, objectives, "Why this route" checklist | **Constraint conflict** | `constraints.js`, `tools.js` `optimize_stops` |
+| **B. Constraints & optimization**: must/prefer, deadline, max detour, opening hours, fuel type, accessible parking, stop-order optimization, objectives, "Why this route" checklist; **fuel budget** (the server computes km × L/100 km × ¢/L from a **real Statistics Canada price** stored in PostgreSQL, shown with source and date; "unknown" + fill-in fields when data is missing; the AI only passes the user's budget); **scenic route** (a real different route via an OpenStreetMap viewpoint / coast / park, scored by share of the drive near scenery, or "No scenic alternative") | **Constraint conflict** | `constraints.js`, `tools.js` `optimize_stops`, `services/fuelPrices.js`, `services/scenic.js`, `CostBox.jsx` |
 | **Place resolution**: provider results standardized, de-duplicated by id, duplicate listings merged, shops grouped inside a mall, entrances/campuses kept as separate targets; server decides *continue* vs *ask the user* | **Ambiguous request** | `lib/placeResolution.js`, `PlaceSearch.jsx` |
 | **J. Security**: untrusted-data tagging, no dangerous tools, output validation, least-privilege DB, **rate limits and daily quotas by cost tier** (AI, voice, vision, maps) | **Untrusted place content** | `tools.js`, `middleware/rateLimits.js`, `docs/SECURITY.md` |
 | **Accounts & auth**: email + password (scrypt), email confirmation, 15-min access + rotating refresh tokens (HttpOnly cookie) with stolen-token detection, multi-device sign-out, password reset, lockout + anti-enumeration, optional TOTP two-step + recovery codes, admin disable/sign-out, security audit log | — (security) | `services/authService.js`, `routes/auth.js`, `routes/admin.js`, `Login.jsx`, `Security.jsx`, `Admin.jsx` |
 | AI timeout / error / provider outage → manual fallback, input kept | **Provider/model outage** | `orchestrator.js`, `AgentPanel.jsx` |
-| **I. Evaluation suite**: 28 cases (incl. adversarial, unseen and a mid-trip change), scripted + real-model runs (both 28/28), metrics, CI regression; 4 Playwright browser journeys | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
+| **I. Evaluation suite**: 32 cases (incl. adversarial, unseen, a mid-trip change, budget and scenic), scripted + real-model runs (both 32/32), metrics, CI regression; 4 Playwright browser journeys | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
 | Live navigation: GPS or simulated drive, off-route detection (with jitter guard), reroute, ETA refresh, arrival | — (baseline) | `navigation.js`, `NavigationPanel.jsx` |
 | **D. Preferences**: explicit only; inspect, edit, delete; applied and shown by the planner | **Personalization control** | `Preferences.jsx`, `routes/agent.js` |
-| **F. Disruptions**: **real** weather for St. John's from Open-Meteo (conditions) and Environment Canada (official alerts), keyless, tagged `provider` / verified; **simulated** road closures / congestion and **user-reported** events tagged unverified; events ahead detected during navigation, impact vs bypass (or extra-time advice for area-wide weather), recommendation with labelled evidence, user decides; offline → "weather unavailable", navigation keeps working | **Disruption and uncertainty** | `services/weather.js`, `adapters/weather/`, `disruptions.js`, `NavigationPanel.jsx` |
+| **F. Disruptions**: **real** weather for St. John's from Open-Meteo (conditions) and Environment Canada (official alerts), keyless, tagged `provider` / verified; **real road closures / roadwork from 511 NL** (needs a free key; tagged `provider` / verified, cached in PostgreSQL), **simulated** road closures / congestion and **user-reported** events tagged unverified (all stored in PostgreSQL, so they survive a restart); events ahead detected during navigation, impact vs bypass (or extra-time advice for area-wide weather), recommendation with labelled evidence, user decides; offline → "weather unavailable", navigation keeps working | **Disruption and uncertainty** | `services/weather.js`, `adapters/weather/`, `disruptions.js`, `NavigationPanel.jsx` |
 | **H. Retrieval**: curated local notes (entrances, accessible parking, EV chargers), cited answers [N001], abstains on missing or stale evidence, notes treated as untrusted | **Untrusted place content** | `retrieval.js`, `knowledge/notes.json` |
 | **G. Photo of a sign**: vision model transcribes a parking sign / road notice into structured rules with confidence; server decides "allowed / not allowed / unclear" for the time; always asks to confirm; can report a closure as unverified | — | `routes/vision.js`, `signs.js`, `SignCheck.jsx` |
 | **C. Voice (prototype)**: turn-based listening (mic closes at end of speech, reopens only for an answer), voice-activity detection, spoken "confirm" → "start navigation?" → "yes" starts it, OpenAI transcription with place-name hints, barge-in (talk over the assistant to interrupt), "did you say…?", choose by name or "number two", saving needs a spoken "confirm"; touch alternative always available; **driving mode** hides typing and details while navigating | **Mid-trip change** (by voice) | `useVoice.js`, `routes/voice.js`, `voiceIntent.js` |
@@ -50,6 +50,9 @@ cp server/.env.example server/.env   # same APP_DB_PASSWORD in DATABASE_URL; add
 docker compose up -d db
 #    Database created before the auth update? Apply the v2 auth tables once (safe to re-run):
 #    docker compose exec -T db psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 < db/init/004_auth_security.sql
+#    Database created before the budget/scenic update? Apply these once too (safe to re-run):
+#    docker compose exec -T db psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 < db/init/005_budget_scenic_persistence.sql
+#    docker compose exec -T db psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 < db/init/006_scenic_seed.sql
 
 # 3. API  -> http://localhost:4000/api/health
 cd server && npm install && npm run dev
@@ -65,7 +68,7 @@ Without an OpenAI key the app runs in manual mode, which is also the AI fallback
 ```bash
 cd server
 npm test               # 168 tests: unit (planning, geo, navigation, place resolution, auth crypto), orchestrator scenarios, API + auth + real PostgreSQL, eval gate
-npm run eval           # 28 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
+npm run eval           # 32 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
 npm run eval:openai    # same cases with the real model (a few cents) -> adds a column to docs/EVAL_RESULTS.md
 npm run ai:smoke       # one real-model run with the full trace (simulated maps)
 npm run maps:check     # checks the configured maps provider (geocode, nearby, route)
@@ -88,15 +91,18 @@ Integration tests need the database and `DATABASE_URL`. GitHub Actions runs ever
 - **Maps (`MAPS_PROVIDER=mock`)**: demo places in St. John's, NL with approximate coordinates, including deliberately messy records for the place-resolution demo (a duplicate mall listing, a food court inside the mall, a mall entrance, a university listed twice plus a second campus). Route time = straight line × 1.3 at 40 km/h. **No live traffic.** One café deliberately contains a prompt-injection string for the security demo.
 - **Simulated drive**: moves along the route about 120 m per second; "Go off route" shifts the position about 450 m; "Slow traffic" reports 30% slower progress; "Road closure / Congestion ahead" places a **simulated** event 700 m ahead.
 - **ETA range model**: fitted on a simulated dataset (seed 42, 5,000 trips), labelled as a prototype in the UI.
-- **Disruption feed**: weather is **real** (Open-Meteo current conditions + Environment Canada alerts, no key; only a ~10 km rounded point is sent; cached 10 min; `WEATHER_PROVIDER=off` disables it and tests never call it). Road closures and congestion are **simulated** demo events; user reports are unverified. There is no real road-incident feed.
+- **Disruption feed**: weather is **real** (Open-Meteo current conditions + Environment Canada alerts, no key; only a ~10 km rounded point is sent; cached 10 min; `WEATHER_PROVIDER=off` disables it and tests never call it). Road closures: **real** from the 511 Newfoundland and Labrador Events API when `NL511_API_KEY` is set (free key at https://511nl.ca/developers; one call per 2 min at most, shared by all users, stored in PostgreSQL). Without a key the navigation panel says "Real road closures: not connected", and the only closures are **simulated** demo events or **user reports** (unverified), each labelled.
+- **Fuel prices**: **real** monthly average for St. John's from Statistics Canada table 18-10-0001-01 (no key; fetched at most once a day, stored in PostgreSQL with period, release date and vector id). Not a live pump price; the user can enter their own price (labelled "entered by you", unverified). No price → cost shows "unknown". Tolls and parking are not estimated.
+- **Scenic data**: **real** OpenStreetMap features (viewpoints, coastline, parks, water, historic sites; ODbL) for the St. John's area, imported once into PostgreSQL (`db/init/006_scenic_seed.sql`, rebuilt with `npm run scenic:build`); no runtime API calls.
 - **Voice** needs a microphone and permission; with `OPENAI_API_KEY` it uses OpenAI transcription (`OPENAI_TRANSCRIBE_MODEL`, default `gpt-4o-mini-transcribe`), otherwise Chrome/Edge's built-in recognizer. Headphones help barge-in (no echo).
 - **Local notes** (`server/knowledge/notes.json`): demo content written for this assessment, not verified on site; one note contains a planted prompt injection for testing.
 - **Email**: simulated in-memory inbox (dev only). **Dev login**: passwordless, disabled in production.
 - Not claimed: live traffic, predictive accuracy, safety certification or production readiness.
 
 ## Known limitations
-- **Conversations are kept in server memory** (30-minute expiry): a restart loses an unconfirmed plan, and they are not shared across server instances. Disruption events are kept the same way.
-- **No budget or scenic routing:** no fuel-price, toll-cost or scenery data; `scenic` is accepted but ranked like `fastest`.
+- **Budget is fuel only**: a monthly regional average (StatCan), not today's pump price; no toll or parking costs. Outside ~150 km of St. John's the price is "unknown" unless the user enters one.
+- **Scenic** covers the St. John's area only (imported OSM extract) and tries at most 3 via points; it accepts a scenic route only if it is clearly more scenic (+10 points) within the extra-time limit (default 15 min).
+- **Real closures need a 511 NL key**; without one, closures are simulated or user-reported (labelled).
 - More in [docs/AI_DESIGN.md §8](docs/AI_DESIGN.md) (model non-determinism, simulated data, ETA prototype, disruption bypass, sign reading).
 
 ## Project layout

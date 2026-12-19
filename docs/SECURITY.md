@@ -14,11 +14,13 @@
 | Explicit preferences (avoid tolls, fuel type…) | Personalization | `preferences` | Until the user deletes them. Only allow-listed keys (DB `CHECK`); `source` can only be `explicit`, so nothing is inferred |
 | AI run metadata (model, prompt version, tokens, cost, latency, status) + **redacted** request and tool arguments | Observability, evaluation | `agent_runs`, `tool_calls` | 30 days |
 | Live GPS positions during navigation | Off-route detection, ETA | **Not stored.** Processed in memory per request by `/api/navigation/update` | None |
-| Disruption events (simulated or user-reported: type, point, time) | Reroute recommendations | In memory, per user; never shared between users | 1 hour |
+| Disruption events (simulated or user-reported: type, point, time) | Reroute recommendations | PostgreSQL `disruption_events`, per user; never shared between users | 1 hour (`expires_at`) |
+| 511 NL road events (public data) | Real closures during navigation | PostgreSQL, shared (no user id); replaced on each refresh | Until the provider stops listing them |
+| Fuel prices | Budget estimate | StatCan averages (public, shared); a price you enter is stored with your user id and used only for you | Yours: 14 days or until you delete it (`DELETE /api/fuel-prices`); deleted with the account |
 | Rounded position (0.1°, ~10 km) sent to Open-Meteo and Environment Canada | Live weather and alerts | Not stored; the service caches the public weather answer by rounded point for 10 min. No identifiers or keys are sent | — |
 | Voice (capability C) | Hands-free requests | Mic open only in visible conversation mode (auto-closes after 30 s of silence); only detected speech clips (not continuous audio) are sent to our server and on to OpenAI for transcription; **audio is not stored or logged**; the text is handled like typed text. Fallback mode uses the browser's recognizer (in Chrome, processed by Google) | None |
 | Photos of signs (capability G) | Read the sign | Sent to the vision model once; **not stored, not logged**; downscaled in the browser first | None |
-| Current location sent to the AI planner | Routing from "current_location" | In-memory conversation only; **never sent to the model** (the model sees only the placeholder `current_location`) | Conversation expires after 30 min |
+| Current location sent to the AI planner | Routing from "current_location" | Conversation state in PostgreSQL `agent_conversations` (so a plan survives a restart), **rounded to 3 decimals (~100 m)** when stored; **never sent to the model** (the model sees only the placeholder `current_location`) | Conversation expires after 30 min; deleted with the account |
 
 **Data minimization choices:** no GPS trail, no background location, no analytics, no third-party trackers, request bodies are never logged.
 
@@ -86,6 +88,7 @@ These layers do not make injection impossible: the model could still *repeat* in
 - No external identity provider (OIDC/SSO) and no passkeys (WebAuthn) yet; the API depends only on `req.user`, so either can be added behind `requireAuth`. No email-address change flow.
 - Emails are simulated (in-memory dev inbox); a real provider is needed before production.
 - No breached-password check (Have I Been Pwned k-anonymity API) yet; only a small local deny-list.
-- Rate-limit counters, the per-account login throttle and AI conversations are kept in process memory, which suits a single instance. Production would use Redis so limits hold across replicas (the DB lockout already does).
+- External data calls are minimal and carry no user data: StatCan (≤ 1/day, no parameters about the user), 511 NL (≤ 1 per 2 min, shared), OpenStreetMap (one-time import, none at runtime). The 511 key lives only in `server/.env`.
+- Rate-limit counters and the per-account login throttle are kept in process memory, which suits a single instance. Production would use Redis so limits hold across replicas (the DB lockout already does).
 - No HTTPS in local development (would be terminated at a reverse proxy in production).
 - `npm audit` reports advisories in transitive dev dependencies; none are in the request path, but they are not yet triaged.
