@@ -254,3 +254,15 @@ tr.selected { background: var(--accent-soft); }
 
 /* Leaflet controls sit under the sticky header */
 .leaflet-top { z-index: 500; }
+
+/* Fuel cost / budget and scenic route */
+.cost { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); display: grid; gap: 3px; }
+.cost.over { border-color: #fca5a5; background: var(--danger-soft); }
+.cost-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cost-fill { display: flex; gap: 6px; margin-top: 6px; }
+.cost-fill input { width: 0; flex: 1; min-width: 0; padding: 5px 8px; font-size: 13px; }
+.cost-fill button { padding: 5px 10px; font-size: 13px; }
+.cost-alts { margin: 4px 0; padding-left: 18px; font-size: 13px; }
+.scenic { margin: 10px 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.scenic.ok-box { border-color: #99f6e4; background: #f0fdfa; }
+.road-feed { margin-top: 6px; }

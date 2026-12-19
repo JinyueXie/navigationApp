@@ -5,6 +5,7 @@ import { api } from '../lib/api.js';
 import { SourceBadge } from './PlaceSearch.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
 import { EtaRange } from './EtaRange.jsx';
+import { CostBox, ScenicNote } from './CostBox.jsx';
 
 const EXAMPLES = [
   'Take me to the mall and stop for gas',
@@ -233,6 +234,8 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
           <div className="big">{fmtDuration(result.route.durationS)} driving · {fmtDistance(result.route.distanceM)}</div>
           <div>ETA {fmtTime(result.feasibility.eta)}{result.feasibility.dwellS > 0 && <> (incl. {Math.round(result.feasibility.dwellS / 60)} min at stops)</>}</div>
           <EtaRange range={result.etaRange} compact />
+          <ScenicNote scenic={result.scenic} />
+          {!driving && <CostBox key={result.route.polyline} cost={result.cost} distanceM={result.route.distanceM} budgetCad={result.cost?.budgetCad ?? null} near={location} alternatives={result.alternatives} />}
           {result.feasibility.feasible === true && <p className="ok">✓ {result.feasibility.reason}</p>}
           {result.feasibility.feasible === false && (
             <div className="conflict">

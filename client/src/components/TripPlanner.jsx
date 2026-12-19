@@ -6,6 +6,7 @@ import { AgentPanel } from './AgentPanel.jsx';
 import { NavigationPanel } from './NavigationPanel.jsx';
 import { EtaRange } from './EtaRange.jsx';
 import { SignCheck } from './SignCheck.jsx';
+import { CostBox } from './CostBox.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
 
 // Manual (non-AI) trip planner. This is also the fallback UI when the AI is unavailable.
@@ -162,6 +163,7 @@ export function TripPlanner({ geo, simulated }) {
             <div>ETA {fmtTime(plan.feasibility.eta)}
               {plan.feasibility.dwellS > 0 && <> (incl. {Math.round(plan.feasibility.dwellS / 60)} min at stops)</>}</div>
             <EtaRange range={plan.etaRange} />
+            <CostBox key={plan.route.polyline} cost={plan.cost} distanceM={plan.route.distanceM} near={origin} />
             {plan.feasibility.feasible === true && <p className="ok">✓ {plan.feasibility.reason}</p>}
             {plan.feasibility.feasible === false && <p className="error">✗ {plan.feasibility.reason}</p>}
             <p className="hint">

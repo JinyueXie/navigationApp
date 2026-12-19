@@ -41,6 +41,8 @@ export default defineConfig({
         MAPS_PROVIDER: 'mock',
         AI_PROVIDER: 'e2e-scripted',
         WEATHER_PROVIDER: 'off',          // deterministic: no live weather calls (covered by unit tests with mocked fetch)
+        FUEL_PRICE_PROVIDER: 'off',       // no live Statistics Canada call: cost shows "unknown" with fill-in fields
+        NL511_API_KEY: '',                // real road closures not connected in E2E (labelled in the UI)
         OPENAI_API_KEY: '',
         GOOGLE_MAPS_API_KEY: '',
         CORS_ORIGIN: `http://localhost:${WEB_PORT}`,

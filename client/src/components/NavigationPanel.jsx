@@ -210,6 +210,7 @@ export function NavigationPanel({ active, onView, onExit }) {
           <div className="hint">{status.offRoute ? `⚠ ${status.distanceToRouteM} m off route (limit ${status.thresholdM} m)` : `On route (${status.distanceToRouteM} m)`}</div>
           <EtaRange range={status.etaRange} />
           <WeatherLine weather={status.weather} />
+          <RoadLine road={status.roadEvents} />
         </div>
       ) : <p className="hint">Next: {remaining[0]?.label ?? destination.label}. Start a drive to see live progress.</p>}
 
@@ -250,4 +251,12 @@ function WeatherLine({ weather: w }) {
       {w.status === 'partial' && <div>Some weather data is unavailable: {w.errors.join('; ')}</div>}
     </div>
   );
+}
+
+/** Real road closures (511 NL): connected and live, cached, or not connected (then closures shown are simulated/reported). */
+function RoadLine({ road: r }) {
+  if (!r) return null;
+  if (r.status === 'off') return <p className="hint road-feed">Real road closures: not connected (no 511 NL key). Closures shown are <span className="badge badge-simulated">simulated</span> or <span className="badge badge-user">reported by you</span>.</p>;
+  if (r.status === 'unavailable') return <p className="hint road-feed">Real road closures: {r.provider} unavailable right now{r.reason ? ` (${r.reason})` : ''}.</p>;
+  return <p className="hint road-feed">Real road closures: <span className="badge badge-provider">{r.provider} · verified</span> {r.status === 'cached' ? 'last known' : 'live'} · {r.count} active in the province{r.fetchedAt ? ` · checked ${new Date(r.fetchedAt).toLocaleTimeString()}` : ''}</p>;
 }
