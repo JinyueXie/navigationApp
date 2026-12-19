@@ -17,6 +17,8 @@ const typeOf = (e) => {
 export function createNl511({ apiKey, fetchImpl = globalThis.fetch, timeoutMs = 6000 } = {}) {
   return {
     name: NL511_NAME,
+    key: 'nl511',
+    url: NL511_URL,
     enabled: Boolean(apiKey),
     /** Current events, normalized. Throws on network/HTTP/format errors. */
     async events() {

@@ -88,7 +88,7 @@ These layers do not make injection impossible: the model could still *repeat* in
 - No external identity provider (OIDC/SSO) and no passkeys (WebAuthn) yet; the API depends only on `req.user`, so either can be added behind `requireAuth`. No email-address change flow.
 - Emails are simulated (in-memory dev inbox); a real provider is needed before production.
 - No breached-password check (Have I Been Pwned k-anonymity API) yet; only a small local deny-list.
-- External data calls are minimal and carry no user data: StatCan (≤ 1/day, no parameters about the user), 511 NL (≤ 1 per 2 min, shared), OpenStreetMap (one-time import, none at runtime). The 511 key lives only in `server/.env`.
+- External data calls are minimal and carry no user data: StatCan (≤ 1/day, no parameters about the user), 511 NL Open511 / Events API (≤ 1 per 2 min, shared; keyless by default), OpenStreetMap (one-time import, none at runtime). The 511 key lives only in `server/.env`.
 - Rate-limit counters and the per-account login throttle are kept in process memory, which suits a single instance. Production would use Redis so limits hold across replicas (the DB lockout already does).
 - No HTTPS in local development (would be terminated at a reverse proxy in production).
 - `npm audit` reports advisories in transitive dev dependencies; none are in the request path, but they are not yet triaged.

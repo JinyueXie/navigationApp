@@ -253,10 +253,10 @@ function WeatherLine({ weather: w }) {
   );
 }
 
-/** Real road closures (511 NL): connected and live, cached, or not connected (then closures shown are simulated/reported). */
+/** Real road closures (511 NL, keyless Open511 or keyed API): live, cached, or not connected (then closures shown are simulated/reported). */
 function RoadLine({ road: r }) {
   if (!r) return null;
-  if (r.status === 'off') return <p className="hint road-feed">Real road closures: not connected (no 511 NL key). Closures shown are <span className="badge badge-simulated">simulated</span> or <span className="badge badge-user">reported by you</span>.</p>;
+  if (r.status === 'off') return <p className="hint road-feed">Real road closures: not connected. Closures shown are <span className="badge badge-simulated">simulated</span> or <span className="badge badge-user">reported by you</span>.</p>;
   if (r.status === 'unavailable') return <p className="hint road-feed">Real road closures: {r.provider} unavailable right now{r.reason ? ` (${r.reason})` : ''}.</p>;
   return <p className="hint road-feed">Real road closures: <span className="badge badge-provider">{r.provider} · verified</span> {r.status === 'cached' ? 'last known' : 'live'} · {r.count} active in the province{r.fetchedAt ? ` · checked ${new Date(r.fetchedAt).toLocaleTimeString()}` : ''}</p>;
 }

@@ -2,6 +2,8 @@
 // routes). Unit level: mocked fetch, scripted model, simulated maps. No network, no DB.
 import { createStatCan } from '../src/adapters/fuel/statcan.js';
 import { createNl511 } from '../src/adapters/traffic/nl511.js';
+import { createOpen511, OPEN511_BASE } from '../src/adapters/traffic/open511.js';
+import { createRoadEvents } from '../src/services/roadEvents.js';
 import { estimateTripCost } from '../src/services/fuelPrices.js';
 import { indexFeatures, planScenic, scoreRoute, resample, viaCandidates } from '../src/services/scenic.js';
 import { runAgent, LIMITS } from '../src/ai/orchestrator.js';
@@ -49,6 +51,55 @@ describe('fuel cost estimate (deterministic, never by the AI)', () => {
   });
 });
 
+describe('511 NL Open511 OGC API, keyless (mocked fetch, shapes from a real response)', () => {
+  const feature = (id, props, geometry = { type: 'Point', coordinates: [-52.75, 47.55] }) => ({ type: 'Feature', id, geometry, properties: { Id: id, ...props } });
+  const page = (features, next) => ({ type: 'FeatureCollection', numberMatched: features.length, numberReturned: features.length, features, links: next ? [{ rel: 'next', type: 'application/geo+json', href: next }] : [] });
+
+  test('maps closures, roadwork and incidents; skips truck weight limits; "1969" end date = none', async () => {
+    const feed = createOpen511({ fetchImpl: (url) => {
+      expect(url).toContain('/collections/nfld_open511_events/items?f=json');
+      return json(page([
+        feature(10, { Event_Type: 'closures', Full_Closure: 'Y', Roadway_Name: 'Topsail Rd', Direction_Of_Travel: 'Both', Description: 'Water main break.\r\n', Lanes_Affected: 'No Data', Last_Updated: '2026-12-19T10:00:00-03:30', Planned_End_Date: '2026-12-20T18:00:00-03:30' }),
+        feature(11, { Event_Type: 'roadwork', Full_Closure: 'N', Roadway_Name: 'HWY-1', Direction_Of_Travel: 'Eastbound', Lanes_Affected: 'One lane closed', Reported: '2026-12-18T08:00:00-03:30', Planned_End_Date: '1969-12-31T20:30:00-03:30' }),
+        feature(12, { Event_Type: 'accidentsAndIncidents', Full_Closure: 'N', Roadway_Name: 'Kenmount Rd' }),
+        feature(2, { Event_Type: 'restrictionClass', Event_Sub_Type: 'BridgeRestriction', Full_Closure: 'N', Roadway_Name: 'HWY-90' }),
+        feature(13, { Event_Type: 'roadwork', Full_Closure: 'N' }, null),
+      ]));
+    } });
+    const ev = await feed.events();
+    expect(ev.map((e) => e.providerRef)).toEqual(['10', '11', '12']);
+    expect(ev[0]).toMatchObject({ type: 'road_closure', blocking: true, title: 'Road closed: Topsail Rd Both', note: 'Water main break.', reportedAt: '2026-12-19T13:30:00.000Z', endsAt: '2026-12-20T21:30:00.000Z', radiusM: null });
+    expect(ev[1]).toMatchObject({ type: 'roadwork', blocking: false, title: 'Roadwork: HWY-1 Eastbound', note: 'One lane closed', endsAt: null });
+    expect(ev[2]).toMatchObject({ type: 'incident', title: 'Incident: Kenmount Rd' });
+    expect(feed.enabled).toBe(true); // keyless
+  });
+  test('a line event becomes its middle point with a radius covering it; follows "next" pages on the same server only', async () => {
+    const urls = [];
+    const line = { type: 'LineString', coordinates: [[-52.80, 47.55], [-52.78, 47.55], [-52.76, 47.55]] }; // ~3 km
+    const feed = createOpen511({ fetchImpl: (url) => {
+      urls.push(url);
+      if (urls.length === 1) return json(page([feature(20, { Event_Type: 'roadwork', Full_Closure: 'N' }, line)], `${OPEN511_BASE}/collections/nfld_open511_events/items?f=json&offset=500`));
+      return json(page([feature(21, { Event_Type: 'roadwork', Full_Closure: 'N' })], 'https://evil.example/items'));
+    } });
+    const ev = await feed.events();
+    expect(urls).toHaveLength(2);
+    expect(ev[0]).toMatchObject({ lat: 47.55, lng: -52.78 });
+    expect(ev[0].radiusM).toBeGreaterThan(1400);
+    expect(ev[0].radiusM).toBeLessThan(1700);
+  });
+  test('feed choice: no key -> keyless Open511; key -> keyed API; disabled -> "off" with the reason', async () => {
+    const noDb = async () => { throw new Error('no db in this test'); };
+    expect(createRoadEvents({ apiKey: '', query: noDb }).enabled).toBe(true);
+    const off = await createRoadEvents({ apiKey: '', enabled: false, query: noDb }).current();
+    expect(off).toMatchObject({ status: 'off', events: [] });
+    expect(off.reason).toMatch(/not connected/);
+  });
+  test('errors throw (the service then serves the cached events, labelled "last known")', async () => {
+    await expect(createOpen511({ fetchImpl: () => json({}, 502) }).events()).rejects.toThrow(/HTTP 502/);
+    await expect(createOpen511({ fetchImpl: () => json({ hello: 1 }) }).events()).rejects.toThrow(/unexpected format/);
+  });
+});
+
 describe('511 NL road events (mocked fetch)', () => {
   test('normalizes closures and roadwork; drops events without a valid position', async () => {
     const feed = createNl511({ apiKey: 'k', fetchImpl: (url) => {
@@ -64,7 +115,7 @@ describe('511 NL road events (mocked fetch)', () => {
     expect(ev[0]).toMatchObject({ providerRef: 'E1', type: 'road_closure', blocking: true, title: 'Road closed: Route 1 Eastbound', note: 'Collision · All lanes closed' });
     expect(ev[1]).toMatchObject({ type: 'roadwork', blocking: false, title: 'Roadwork: Kenmount Rd' });
   });
-  test('no key -> the feed is disabled (the UI says real closures are not connected)', () => {
+  test('keyed adapter without a key is disabled (the keyless Open511 feed is used instead)', () => {
     expect(createNl511({ apiKey: '' }).enabled).toBe(false);
   });
 });

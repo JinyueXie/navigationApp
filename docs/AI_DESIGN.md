@@ -91,7 +91,7 @@ Each finding has a scripted regression test, so it cannot silently return.
 - Sign reading depends on photo quality and the model; the interpretation covers common rule types (no parking, time limits, permits, tow-away, closures), not every regional sign format.
 - **Budget is fuel only and regional:** the price is Statistics Canada's monthly average for St. John's (not today's pump price, not station-specific); tolls and parking are not estimated. The cost is computed by the server; when price or consumption is missing it says "unknown" and asks the user, never guesses.
 - **Scenic is heuristic and local:** "scenic" = share of the drive within 300 m of OpenStreetMap viewpoints, coastline, parks, water or historic sites (St. John's extract). At most 3 via points are tried; a route is only accepted if it is ≥ 10 points more scenic within the extra-time limit, otherwise the app says there is no scenic alternative.
-- **Real closures depend on a 511 NL key**; without it, closures are simulated or user-reported (labelled).
+- **Real closures are point-based**: 511 NL events (keyless Open511 OGC API by default) are matched to the route by distance (point or line midpoint + radius), not lane geometry; provincial highways are covered better than city streets.
 - The Google adapter applies `avoidTolls`; other preferences (`avoid_highways`, `fuel_type`) are passed to the model as context but not yet enforced in routing.
 
 ## 9. Capabilities: implemented vs. designed

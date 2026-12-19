@@ -13,7 +13,7 @@ import { createRoadEvents } from '../services/roadEvents.js';
 import { config } from '../config/index.js';
 
 const defaultWeather = createWeatherService({ enabled: config.WEATHER_PROVIDER === 'live' });
-const defaultRoadEvents = createRoadEvents({ apiKey: config.NL511_API_KEY });
+const defaultRoadEvents = createRoadEvents({ apiKey: config.NL511_API_KEY, enabled: config.ROAD_EVENTS_PROVIDER !== 'off' });
 const roadSummary = (r) => ({ status: r.status, provider: r.provider, providerUrl: r.providerUrl ?? null, fetchedAt: r.fetchedAt ?? null, count: r.events.length, reason: r.reason ?? r.error ?? null });
 /** Compact weather status for the navigation panel. */
 const weatherSummary = (w) => ({

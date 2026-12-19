@@ -17,7 +17,9 @@ const schema = z.object({
   AI_PROVIDER: z.enum(['openai', 'e2e-scripted']).default('openai'),
   // Live weather for disruptions (Open-Meteo + Environment Canada, keyless). Default: live, except in tests.
   WEATHER_PROVIDER: z.enum(['live', 'off']).optional(),
-  // Real road closures from 511 NL (free developer key from https://511nl.ca/developers). Empty = not connected.
+  // Real road closures from 511 NL. "auto" (default): the keyed 511 NL API if NL511_API_KEY is set, otherwise the
+  // keyless 511 NL Open511 OGC API. "off": not connected (tests). Key: free from https://511nl.ca/developers.
+  ROAD_EVENTS_PROVIDER: z.enum(['auto', 'off']).optional(),
   NL511_API_KEY: z.string().optional().default(''),
   // Fuel prices from Statistics Canada (keyless). "off" disables the provider call (tests).
   FUEL_PRICE_PROVIDER: z.enum(['statcan', 'off']).optional(),
@@ -42,6 +44,7 @@ export const config = {
     ? parsed.data.REQUIRE_EMAIL_VERIFICATION === 'true'
     : parsed.data.NODE_ENV === 'production',
   WEATHER_PROVIDER: parsed.data.WEATHER_PROVIDER ?? (parsed.data.NODE_ENV === 'test' ? 'off' : 'live'),
+  ROAD_EVENTS_PROVIDER: parsed.data.ROAD_EVENTS_PROVIDER ?? (parsed.data.NODE_ENV === 'test' ? 'off' : 'auto'),
   FUEL_PRICE_PROVIDER: parsed.data.FUEL_PRICE_PROVIDER ?? (parsed.data.NODE_ENV === 'test' ? 'off' : 'statcan'),
 };
 
