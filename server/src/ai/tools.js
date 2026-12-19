@@ -12,7 +12,8 @@ import { z } from 'zod';
 import { ALLOWED_CATEGORIES } from '../adapters/maps/index.js';
 import { checkFeasibility } from '../services/planning.js';
 import { localTimeToIso, isoToLocalLabel } from '../lib/time.js';
-import { chooseStops, constraintReport, isOpenAt } from '../services/constraints.js';
+import { chooseStops, constraintReport, isOpenAt, stopPenalty } from '../services/constraints.js';
+import { decodePolyline, pointsAlong } from '../lib/geo.js';
 import { searchNotes } from '../services/retrieval.js';
 import { resolvePlaces } from '../lib/placeResolution.js';
 
@@ -281,32 +282,70 @@ export const tools = {
       const departMs = ctx.now().getTime();
       const arriveBy = args.arriveByLocalTime ? localTimeToIso(args.arriveByLocalTime, ctx.utcOffsetMin, ctx.now()) : undefined;
 
-      // 1. Candidates near the start and near the destination (verified places only).
-      const requests = [];
-      for (const st of args.stops) {
-        const seen = new Map();
-        for (const near of [origin, dest]) {
-          const found = validPlaces(await ctx.maps.searchNearby({ category: st.category, near, radiusM: 10000, limit: 5 }));
-          found.forEach((p) => { ctx.places.set(p.placeId, p); seen.set(p.placeId, p); });
-        }
-        requests.push({ ...st, dwellMin: st.dwellMin ?? STOP_MINUTES[st.category] ?? 10, candidates: [...seen.values()] });
-      }
-
-      // 2. Deterministic choice of places and order.
-      const choice = chooseStops({ origin, dest, requests, keepOrder: args.keepOrder, objective: args.objective, departMs, utcOffsetMin: ctx.utcOffsetMin });
-      const asWaypoints = (chosen) => chosen.map((c) => ({ ...c.place, category: c.request.category, dwellMin: c.request.dwellMin, priority: c.request.priority }));
-      let wps = asWaypoints(choice.chosen);
-      const dropped = [...choice.dropped];
-      const explanation = [...choice.explanation];
-
-      // 3. Exact numbers from the provider: the chosen route and the direct route (for the detour).
       const exact = async (list) => {
         const route = await ctx.maps.computeRoute({ origin, destination: dest, waypoints: list, avoidTolls: ctx.prefs.avoid_tolls === true });
         if (!ProviderRoute.safeParse(route).success) throw new MalformedProviderData('routing');
         return { route, feasibility: checkFeasibility({ driveS: route.durationS, dwellMinutes: list.map((w) => w.dwellMin), arriveBy, now: ctx.now() }) };
       };
+      // The direct route first: it is the detour baseline AND tells us where "on the way" is.
       const direct = await exact([]);
-      let best = await exact(wps);
+
+      // 1. Candidates near the start, near the destination AND at points along the direct route (verified places
+      //    only), so a stop on the way is found even when it is far from both ends.
+      const along = pointsAlong(decodePolyline(direct.route.polyline), { everyM: 4000, max: 3 });
+      const searchPoints = [{ near: origin, radiusM: 10000 }, ...along.map((near) => ({ near, radiusM: 3000 })), { near: dest, radiusM: 10000 }];
+      const requests = await Promise.all(args.stops.map(async (st) => {
+        const seen = new Map();
+        const lists = await Promise.all(searchPoints.map(({ near, radiusM }) => ctx.maps.searchNearby({ category: st.category, near, radiusM, limit: 8 })));
+        for (const list of lists) validPlaces(list).forEach((p) => { ctx.places.set(p.placeId, p); seen.set(p.placeId, p); });
+        return { ...st, dwellMin: st.dwellMin ?? STOP_MINUTES[st.category] ?? 10, candidates: [...seen.values()] };
+      }));
+
+      // 2. Deterministic search over every candidate × order with a straight-line estimate...
+      const choice = chooseStops({ origin, dest, requests, keepOrder: args.keepOrder, objective: args.objective, departMs, utcOffsetMin: ctx.utcOffsetMin, shortlistSize: 4 });
+      const asWaypoints = (combo) => combo.map((c) => ({ ...c.place, category: c.request.category, dwellMin: c.request.dwellMin, priority: c.request.priority }));
+      let wps = asWaypoints(choice.chosen);
+      const dropped = [...choice.dropped];
+      let explanation = [...choice.explanation];
+
+      // 3. ...then the best few options are compared on REAL roads (straight lines ignore rivers, highways and
+      //    one-way streets), and the one with the best actual driving time wins.
+      let best;
+      if (choice.shortlist.length > 1) {
+        const tried = await Promise.allSettled(choice.shortlist.map(async ({ combo }) => {
+          const list = asWaypoints(combo);
+          const r = await exact(list);
+          let t = departMs, penalty = 0, closedMust = false;
+          combo.forEach((s, i) => {
+            t += (r.route.legs[i]?.durationS ?? 0) * 1000;
+            const p = stopPenalty(s, new Date(t).toISOString(), args.objective, ctx.utcOffsetMin);
+            penalty += p.penalty; closedMust ||= p.closedMust;
+            t += s.request.dwellMin * 60_000;
+          });
+          const base = args.objective === 'lowest_energy' ? r.route.distanceM / (40_000 / 3600) : r.route.durationS;
+          return { list, r, score: base + penalty, closedMust };
+        }));
+        const ok = tried.filter((x) => x.status === 'fulfilled').map((x) => x.value).filter((x) => !x.closedMust).sort((a, b) => a.score - b.score);
+        if (!ok.length) throw tried.find((x) => x.status === 'rejected')?.reason ?? new Error('No route option could be checked');
+        const win = ok[0];
+        const names = (list) => list.map((w) => w.name).join(' → ');
+        if (names(win.list) !== names(wps)) {
+          // The real roads disagree with the straight-line estimate: the estimator's reasons no longer apply.
+          explanation = [...choice.notes];
+        }
+        wps = win.list; best = win.r;
+        const nextBest = ok.find((x) => x !== win && x.list.length === win.list.length);
+        if (nextBest) {
+          explanation.unshift(`Compared ${ok.length} route options on real roads: ${names(win.list)} takes ${Math.round(win.r.route.durationS / 60)} min of driving vs ${Math.round(nextBest.r.route.durationS / 60)} min via ${names(nextBest.list)}.`);
+          if (!args.keepOrder && win.list.length > 1 && !explanation.some((e) => e.startsWith('Stop order'))) {
+            const sameStopsOtherOrder = ok.find((x) => x !== win && [...x.list.map((w) => w.placeId)].sort().join() === [...win.list.map((w) => w.placeId)].sort().join());
+            const saved = sameStopsOtherOrder ? Math.round((sameStopsOtherOrder.r.route.durationS - win.r.route.durationS) / 60) : 0;
+            explanation.push(saved > 0 ? `Stop order ${names(win.list)} saves about ${saved} min.` : `Stop order ${names(win.list)} is already the shortest.`);
+          }
+        }
+      } else {
+        best = await exact(wps);
+      }
       const detourOf = (r) => Math.round((r.route.durationS - direct.route.durationS) / 60);
       // compare in seconds so a 40-second detour still counts against a 0-minute limit
       const breaksMust = (r) => (arriveBy && r.feasibility.feasible === false) || (args.maxDetourMin != null && r.route.durationS - direct.route.durationS > args.maxDetourMin * 60);

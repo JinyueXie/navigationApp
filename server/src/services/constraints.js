@@ -58,6 +58,19 @@ export function estimateTimeline(origin, stops, dest, departMs) {
 }
 
 const ACCESSIBLE_PENALTY_S = 600;
+const CLOSED_OPTIONAL_PENALTY_S = 3600;
+// Candidates kept per stop before the exhaustive search. Ranking by detour alone is only a pre-filter
+// (it ignores the other stops), so keep enough that the globally best combination survives it.
+const KEEP_PER_STOP = 6;
+
+/** Score penalty for one stop at an arrival time (closed optional stop, inaccessible under "accessible"). */
+export function stopPenalty(s, arrivalIso, objective, utcOffsetMin) {
+  const open = isOpenAt(s.place.openingHours, arrivalIso, utcOffsetMin);
+  let penalty = 0;
+  if (open === false && s.request.priority !== 'must') penalty += CLOSED_OPTIONAL_PENALTY_S;
+  if (objective === 'accessible' && s.place.accessibility?.wheelchairAccessibleParking !== true) penalty += ACCESSIBLE_PENALTY_S;
+  return { penalty, closedMust: open === false && s.request.priority === 'must' };
+}
 
 /**
  * Choose candidates and order for the requested stop types.
@@ -67,12 +80,16 @@ const ACCESSIBLE_PENALTY_S = 600;
  * @param {boolean} p.keepOrder                 user fixed the order
  * @param {string} p.objective                  fastest | fewest_stops | lowest_energy | accessible | scenic
  * @param {number} p.departMs, p.utcOffsetMin
- * @returns {{ chosen:[{request, place, arrival}], dropped:[{request, reason}], rejected:[{name, reason}], explanation:[string], score }}
+ * @param {number} p.shortlistSize             how many of the best options to return for checking with real routes
+ * @returns {{ chosen:[{request, place, arrival}], dropped:[{request, reason}], rejected:[{name, reason}], explanation:[string],
+ *             notes:[string], shortlist:[{combo, score}], score }}
+ *   explanation: estimator-based reasons; notes: reasons that stay true whichever shortlisted option wins.
  */
-export function chooseStops({ origin, dest, requests, keepOrder, objective = 'fastest', departMs, utcOffsetMin = 0 }) {
+export function chooseStops({ origin, dest, requests, keepOrder, objective = 'fastest', departMs, utcOffsetMin = 0, shortlistSize = 4 }) {
   const rejected = [];
   const dropped = [];
   const explanation = [];
+  const notes = [];
 
   // 1. Hard filters per request (accessibility, fuel type). Opening hours are checked later at the planned arrival.
   let active = [];
@@ -88,28 +105,30 @@ export function chooseStops({ origin, dest, requests, keepOrder, objective = 'fa
       dropped.push({ request: r, reason: 'no verified place meets the requirements' });
       continue;
     }
-    // keep the 3 smallest-detour candidates
+    // keep the smallest-detour candidates (pre-filter only; the combination search below decides)
     const direct = estimateLegS(origin, dest);
     const ranked = ok.map((c) => ({ c, detour: estimateLegS(origin, c) + estimateLegS(c, dest) - direct })).sort((a, b) => a.detour - b.detour);
-    active.push({ ...r, ranked: ranked.slice(0, 3) });
+    active.push({ ...r, ranked: ranked.slice(0, KEEP_PER_STOP) });
   }
 
-  // 2. Search combinations (candidate per request × order) with the estimator.
+  // 2. Search every combination (candidate per request × order) with the estimator: the whole trip is scored,
+  //    so a stop on the way beats one that is close to the start but in the wrong direction.
   const orders = keepOrder ? [active] : permutations(active).slice(0, 720);
   let best = null;
+  const scored = [];
   const choices = (reqs) => reqs.reduce((acc, r) => acc.flatMap((combo) => r.ranked.map((x) => [...combo, { request: r, place: x.c }])), [[]]);
   for (const order of orders) {
     for (const combo of choices(order)) {
       const tl = estimateTimeline(origin, combo.map((s) => ({ place: s.place, dwellMin: s.request.dwellMin })), dest, departMs);
       let closedMust = false, penalty = 0;
       combo.forEach((s, i) => {
-        const open = isOpenAt(s.place.openingHours, tl.arrivals[i], utcOffsetMin);
-        if (open === false) { if (s.request.priority === 'must') closedMust = true; else penalty += 3600; }
-        if (objective === 'accessible' && s.place.accessibility?.wheelchairAccessibleParking !== true) penalty += ACCESSIBLE_PENALTY_S;
+        const p = stopPenalty(s, tl.arrivals[i], objective, utcOffsetMin);
+        closedMust ||= p.closedMust; penalty += p.penalty;
       });
       if (closedMust) continue;
       const base = objective === 'lowest_energy' ? tl.distM / EST_SPEED_MS : tl.driveS; // compare in "seconds"
       const score = base + penalty;
+      scored.push({ combo, score });
       if (!best || score < best.score) best = { combo, tl, score, order };
     }
   }
@@ -119,20 +138,26 @@ export function chooseStops({ origin, dest, requests, keepOrder, objective = 'fa
     // and plan the rest, instead of giving up on the whole trip.
     const closedReqs = active.filter((r) => r.ranked.every((x) => isOpenAt(x.c.openingHours, new Date(departMs + estimateLegS(origin, x.c) * 1000).toISOString(), utcOffsetMin) === false));
     if (!closedReqs.length || closedReqs.length === active.length && active.length === 0) {
-      return { chosen: [], dropped, rejected: dedupe(rejected), explanation: ['No combination keeps every required stop open at arrival.'], score: null };
+      const why = ['No combination keeps every required stop open at arrival.'];
+      return { chosen: [], dropped, rejected: dedupe(rejected), explanation: why, notes: why, shortlist: [], score: null };
     }
     closedReqs.forEach((r) => {
       r.ranked.forEach((x) => rejected.push({ name: x.c.name, reason: 'closed at the planned arrival time' }));
       dropped.push({ request: r, reason: 'every nearby option is closed at the planned arrival time' });
     });
     const rest = active.filter((r) => !closedReqs.includes(r)).map(({ ranked, ...r }) => r);
-    if (!rest.length) return { chosen: [], dropped, rejected: dedupe(rejected), explanation: [`No open ${closedReqs.map((r) => r.category.replace(/_/g, ' ')).join(' or ')} at the planned arrival time.`], score: null };
+    if (!rest.length) {
+      const why = [`No open ${closedReqs.map((r) => r.category.replace(/_/g, ' ')).join(' or ')} at the planned arrival time.`];
+      return { chosen: [], dropped, rejected: dedupe(rejected), explanation: why, notes: why, shortlist: [], score: null };
+    }
     const sub = chooseStops({ origin, dest, requests: rest, keepOrder, objective, departMs, utcOffsetMin });
+    const why = `No open ${closedReqs.map((r) => r.category.replace(/_/g, ' ')).join(' or ')} at the planned arrival time, so that stop is left out.`;
     return {
       ...sub,
       dropped: [...dropped, ...sub.dropped],
       rejected: dedupe([...rejected, ...sub.rejected]),
-      explanation: [`No open ${closedReqs.map((r) => r.category.replace(/_/g, ' ')).join(' or ')} at the planned arrival time, so that stop is left out.`, ...sub.explanation],
+      explanation: [why, ...sub.explanation],
+      notes: [why, ...sub.notes],
     };
   }
 
@@ -144,7 +169,7 @@ export function chooseStops({ origin, dest, requests, keepOrder, objective = 'fa
     const mine = r.ranked.find((x) => x.c.placeId === s.place.placeId);
     if (alts.length) explanation.push(`${s.place.name}: about ${Math.max(0, Math.round(mine.detour / 60))} min detour vs ${Math.round(alts[0].detour / 60)} min for ${alts[0].c.name}.`);
     const open = isOpenAt(s.place.openingHours, s.arrival, utcOffsetMin);
-    if (open === false) explanation.push(`${s.place.name} looks closed at the planned arrival (optional stop kept with a warning).`);
+    if (open === false) { const n = `${s.place.name} looks closed at the planned arrival (optional stop kept with a warning).`; explanation.push(n); notes.push(n); }
   }
   // closed alternatives at their own arrival
   if (!keepOrder && active.length > 1) {
@@ -152,9 +177,16 @@ export function chooseStops({ origin, dest, requests, keepOrder, objective = 'fa
     const saved = Math.round((userOrder.driveS - best.tl.driveS) / 60);
     explanation.push(saved > 0 ? `Stop order ${chosen.map((s) => s.place.name).join(' → ')} saves about ${saved} min of driving.` : `Stop order ${chosen.map((s) => s.place.name).join(' → ')} is already the shortest.`);
   } else if (keepOrder && active.length > 1) {
-    explanation.push('Stops kept in the order you asked for.');
+    explanation.push('Stops kept in the order you asked for.'); notes.push('Stops kept in the order you asked for.');
   }
-  return { chosen, dropped, rejected: dedupe(rejected), explanation, score: best.score };
+  // The best few distinct options, to be compared on real roads (the estimator is straight-line based).
+  const key = (combo) => combo.map((s) => s.place.placeId).join('>');
+  const shortlist = [];
+  for (const o of scored.sort((a, b) => a.score - b.score)) {
+    if (shortlist.length >= shortlistSize) break;
+    if (!shortlist.some((x) => key(x.combo) === key(o.combo))) shortlist.push(o);
+  }
+  return { chosen, dropped, rejected: dedupe(rejected), explanation, notes, shortlist, score: best.score };
 }
 
 const dedupe = (list) => [...new Map(list.map((x) => [`${x.name}|${x.reason}`, x])).values()];

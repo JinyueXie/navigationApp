@@ -66,3 +66,23 @@ export function encodePolyline(points) {
 
 /** Round coordinates for logs (≈1 km) — privacy-preserving redaction. */
 export const coarse = (v) => Math.round(v * 100) / 100;
+
+/**
+ * Evenly spaced points INSIDE a route line (not its ends), about every `everyM` metres, at most `max`.
+ * Used to look for stops along the way, not only near the start and the destination.
+ */
+export function pointsAlong(line, { everyM = 4000, max = 3 } = {}) {
+  if (!Array.isArray(line) || line.length < 2) return [];
+  const cum = [0];
+  for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + haversine(line[i - 1], line[i]));
+  const total = cum.at(-1);
+  const n = Math.min(max, Math.floor(total / everyM));
+  const out = [];
+  for (let k = 1; k <= n; k++) {
+    const target = (total * k) / (n + 1);
+    let i = 1; while (i < cum.length - 1 && cum[i] < target) i++;
+    const seg = cum[i] - cum[i - 1] || 1, t = (target - cum[i - 1]) / seg;
+    out.push({ lat: line[i - 1].lat + (line[i].lat - line[i - 1].lat) * t, lng: line[i - 1].lng + (line[i].lng - line[i - 1].lng) * t });
+  }
+  return out;
+}

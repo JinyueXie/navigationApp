@@ -59,6 +59,9 @@ export function createGoogleAdapter({ apiKey }) {
       const body = {
         includedTypes: [category],
         maxResultCount: limit,
+        // Nearest first. Google's default (POPULARITY) returns a popular store anywhere in the circle,
+        // which hides the one that is actually on the way.
+        rankPreference: 'DISTANCE',
         locationRestriction: { circle: { center: { latitude: near.lat, longitude: near.lng }, radius: radiusM } },
       };
       const data = await call('https://places.googleapis.com/v1/places:searchNearby', { method: 'POST', body, fieldMask: PLACE_FIELDS });
