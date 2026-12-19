@@ -67,6 +67,8 @@ const isTransient = (e) => e instanceof AppError && e.status === 502;
  * @param {string} [p.selectedPlaceId]  user tapped a clarification option
  * @param {{lat:number,lng:number}} [p.location]
  * @param {number} [p.utcOffsetMin]
+ * @param {object} [p.activeTrip] trip being navigated, loaded by the server from the DB (trusted):
+ *                               { tripId, version, title, arriveBy, destination: place, waypoints: [place] (remaining) }
  * @param {object} [p.log]     { startRun, toolCall, finishRun } persistence hooks
  * @param {number} [p.timeoutMs]
  * @param {() => Date} [p.now]
@@ -86,6 +88,9 @@ export async function runAgent(p) {
 
   // Origin comes from the device, never from the model.
   if (p.location) convo.places.set('current_location', { placeId: 'current_location', name: 'Current location', lat: p.location.lat, lng: p.location.lng, source: 'user', types: [] });
+  // Mid-trip change: the trip being driven, from the database (its stops keep their stored provenance).
+  convo.activeTrip = p.activeTrip ?? null;
+  if (p.activeTrip) [p.activeTrip.destination, ...p.activeTrip.waypoints].forEach((pl) => convo.places.set(pl.placeId, pl));
 
   const ctx = {
     maps: p.maps, prefs: p.prefs, places: convo.places, utcOffsetMin: p.utcOffsetMin ?? 0, now,
@@ -101,7 +106,7 @@ export async function runAgent(p) {
   }
   convo.messages.push({ role: 'user', content: userText });
 
-  const system = { role: 'system', content: systemPrompt({ prefs: p.prefs, hasLocation: convo.places.has('current_location'), localTimeLabel: isoToLocalLabel(now().toISOString(), ctx.utcOffsetMin), voice: p.inputMode === 'voice' }) };
+  const system = { role: 'system', content: systemPrompt({ prefs: p.prefs, hasLocation: convo.places.has('current_location'), localTimeLabel: isoToLocalLabel(now().toISOString(), ctx.utcOffsetMin), voice: p.inputMode === 'voice', activeTrip: convo.activeTrip, utcOffsetMin: ctx.utcOffsetMin }) };
   const runId = await log.startRun({ model: p.model.model, promptVersion: PROMPT_VERSION, request: redactText(userText) }).catch(() => null);
   convo.lastRunId = runId;
 
@@ -243,6 +248,8 @@ async function finalizePlan(out, ctx, convo) {
     route, feasibility,
     alternatives: [],
     originalRequest: convo.originalRequest,
+    // Set when this plan changes the trip being navigated: Confirm saves it as a new revision of that trip.
+    activeTrip: convo.activeTrip ? { tripId: convo.activeTrip.tripId, version: convo.activeTrip.version } : null,
   };
 
   // Constraint report + "why this route" (capability B). Reuse the optimizer's reasoning when the plan matches it.
@@ -315,6 +322,7 @@ function proposedResult(plan) {
     explanation: plan.explanation ?? [],
     rejected: plan.rejected ?? [],
     requiresConfirmation: true,
+    revisesTripId: plan.activeTrip?.tripId ?? null,
   };
 }
 

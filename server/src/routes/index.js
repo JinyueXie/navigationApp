@@ -115,6 +115,10 @@ api.get('/trips/:id', validate({ params: IdParam }), wrap(async (req, res) => {
   res.json({ trip: await trips.getTrip(req.user, req.params.id) });
 }));
 
+api.get('/trips/:id/revisions', validate({ params: IdParam }), wrap(async (req, res) => {
+  res.json({ revisions: await trips.listRevisions(req.user, req.params.id) });
+}));
+
 api.delete('/trips/:id', validate({ params: IdParam }), wrap(async (req, res) => {
   await trips.deleteTrip(req.user, req.params.id);
   res.status(204).end();

@@ -10,7 +10,7 @@ import { maps } from '../adapters/maps/index.js';
 import { model as defaultModel } from '../ai/modelAdapter.js';
 import { runAgent, getConversation } from '../ai/orchestrator.js';
 import { dbLogger } from '../services/agentLog.js';
-import { createTrip } from '../services/tripService.js';
+import { createTrip, reviseTrip, getTrip } from '../services/tripService.js';
 import { validate } from '../middleware/validate.js';
 import { idempotent } from '../middleware/idempotency.js';
 import { LatLng } from '../lib/schemas.js';
@@ -22,6 +22,19 @@ const PLANNER_PREF_KEYS = ['avoid_tolls', 'avoid_highways', 'fuel_type', 'access
 async function loadPrefs(userId) {
   const { rows } = await query('SELECT key, value FROM preferences WHERE user_id=$1 AND key = ANY($2)', [userId, PLANNER_PREF_KEYS]);
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+}
+
+/** The trip being navigated, from the DB (ownership enforced), as planner places with their stored provenance. */
+async function loadActiveTrip(user, { tripId, remainingPlaceIds }) {
+  const t = await getTrip(user, tripId);
+  const place = (s) => ({
+    placeId: s.provider_place_id ?? `trip-stop-${s.seq}`, name: s.label, address: s.address, lat: s.lat, lng: s.lng,
+    source: s.source, provider: s.provider, types: s.category ? [s.category] : [], category: s.category, dwellMin: Math.round(s.dwell_s / 60),
+  });
+  const dest = t.stops.find((s) => s.kind === 'destination');
+  let wps = t.stops.filter((s) => s.kind === 'waypoint').map(place);
+  if (remainingPlaceIds) wps = wps.filter((w) => remainingPlaceIds.includes(w.placeId));
+  return { tripId: t.id, version: t.version, title: t.title, arriveBy: t.arrive_by ? new Date(t.arrive_by).toISOString() : null, destination: place(dest), waypoints: wps };
 }
 
 export function agentRouter({ model = defaultModel } = {}) {
@@ -37,6 +50,8 @@ export function agentRouter({ model = defaultModel } = {}) {
     location: LatLng.optional(),
     utcOffsetMin: z.number().int().min(-840).max(840).default(0),
     inputMode: z.enum(['text', 'voice']).default('text'),
+    // Set while navigating a saved trip: the server loads that trip (it never trusts client coordinates for it).
+    activeTrip: z.object({ tripId: z.string().uuid(), remainingPlaceIds: z.array(z.string().max(300)).max(8).optional() }).optional(),
   }).refine((b) => b.message.length >= 2 || b.selectedPlaceId, { message: 'Type a request (at least 2 characters)' }) }),
   wrap(async (req, res) => {
     const result = await runAgent({
@@ -49,6 +64,7 @@ export function agentRouter({ model = defaultModel } = {}) {
       location: req.body.location,
       utcOffsetMin: req.body.utcOffsetMin,
       inputMode: req.body.inputMode,
+      activeTrip: req.body.activeTrip ? await loadActiveTrip(req.user, req.body.activeTrip) : undefined,
       timeoutMs: config.AI_TIMEOUT_MS,
       log: dbLogger({ userId: req.user.id, traceId: req.id }),
     });
@@ -61,7 +77,7 @@ export function agentRouter({ model = defaultModel } = {}) {
     if (!convo.pending) throw badRequest('There is no proposed plan to confirm.');
     const p = convo.pending;
     const ref = (x, extra = {}) => ({ placeId: x.placeId === 'current_location' ? undefined : x.placeId, label: x.name, address: x.address ?? null, lat: x.lat, lng: x.lng, ...extra });
-    const trip = await createTrip(req.user, {
+    const body = {
       origin: ref(p.origin),
       destination: ref(p.destination),
       waypoints: p.waypoints.map((w) => ref(w, { category: w.category ?? undefined, dwellMin: w.dwellMin })),
@@ -70,10 +86,16 @@ export function agentRouter({ model = defaultModel } = {}) {
       originalRequest: p.originalRequest?.slice(0, 1000),
       title: `To ${p.destination.name}`,
       avoidTolls: false,
-    }, { author: 'agent', reason: 'AI plan confirmed by user' });
+      utcOffsetMin: 0,
+    };
+    // A change made while navigating becomes a new revision of that trip; otherwise a new trip is saved.
+    const trip = p.activeTrip
+      ? await reviseTrip(req.user, p.activeTrip.tripId, p.activeTrip.version, body, { author: 'agent', reason: `Changed during navigation: ${String(p.originalRequest ?? '').slice(0, 200)}` })
+      : await createTrip(req.user, body, { author: 'agent', reason: 'AI plan confirmed by user' });
     if (convo.lastRunId) await query('UPDATE agent_runs SET trip_id=$1 WHERE id=$2 AND user_id=$3', [trip.id, convo.lastRunId, req.user.id]).catch(() => {});
     convo.pending = null;
-    res.status(201).json({ trip });
+    if (p.activeTrip && convo.activeTrip?.tripId === trip.id) convo.activeTrip.version = trip.version;
+    res.status(p.activeTrip ? 200 : 201).json({ trip, revised: Boolean(p.activeTrip), version: trip.version });
   }));
 
   return r;

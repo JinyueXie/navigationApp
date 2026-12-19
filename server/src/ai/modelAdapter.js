@@ -99,6 +99,15 @@ export function createE2EModel() {
         ? { tool: 'geocode_place', args: { query: 'mall' } }
         : { tool: 'ask_clarification', args: { question: 'Which mall?', optionPlaceIds: ['mock-avalon-mall', 'mock-village-mall'] } };
     }
+    // Mid-trip change: only when the server passed the active trip (system prompt says ACTIVE NAVIGATION).
+    if (/add a pharmacy after the gas station/i.test(user) && /ACTIVE NAVIGATION/.test(String(messages[0]?.content))) {
+      const gas = String(messages[0].content).match(/Remaining stops in order: .*?\(placeId ([^,)\s]+)/)?.[1];
+      const dest = String(messages[0].content).match(/Destination: .*?\(placeId ([^)\s]+)\)/)?.[1];
+      if (tools.length === 0) return { tool: 'search_nearby_places', args: { nearPlaceId: gas, searches: [{ category: 'pharmacy', requireAccessibleParking: false }] } };
+      const pharmacy = JSON.parse(tools.at(-1).content).results?.[0]?.places?.[0]?.placeId;
+      return { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: dest, arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest',
+        stops: [{ placeId: gas, dwellMin: null, priority: 'must' }, { placeId: pharmacy, dwellMin: null, priority: 'must' }], summary: 'Added a pharmacy after the gas station.' } };
+    }
     const picked = user.match(/^I choose .+ \(placeId ([^)\s]+)\)/);
     if (picked) {
       const dest = picked[1];

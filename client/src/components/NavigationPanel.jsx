@@ -52,6 +52,19 @@ export function NavigationPanel({ active, onView, onExit }) {
 
   useEffect(() => { setLiveRoute(active.route); return () => stop(); }, []);
 
+  // The trip was changed while driving (e.g. "add a pharmacy after the gas station", confirmed by the user):
+  // follow the new route from here without restarting navigation.
+  const firstRevision = useRef(active.revision ?? 0);
+  useEffect(() => {
+    if ((active.revision ?? 0) === firstRevision.current) return;
+    firstRevision.current = active.revision;
+    const wps = active.stops.filter((x) => x.kind === 'waypoint');
+    s.current.remaining = wps; setRemaining(wps); setAlert(null);
+    setLiveRoute(active.route);
+    log(`Route updated${active.version ? ` (trip version ${active.version})` : ''}: ${wps.map((w) => w.label).concat(active.stops.find((x) => x.kind === 'destination')?.label ?? []).join(' → ')}`);
+    onView({ remainingIds: wps.map((w) => w.placeId).filter(Boolean), polyline: active.route.polyline, me: s.current.lastPos ?? active.stops[0], hazards: s.current.hazards ?? [] });
+  }, [active.revision]);
+
   async function update(position, accuracyM) {
     if (s.current.busy || s.current.rerouting) return;
     s.current.busy = true;
@@ -71,7 +84,7 @@ export function NavigationPanel({ active, onView, onExit }) {
       } });
       s.current.streak = u.offRouteStreak;
       setStatus(u);
-      onView({ polyline: r.polyline, me: { ...position, accuracyM }, hazards: s.current.hazards ?? [] });
+      onView({ remainingIds: s.current.remaining.map((w) => w.placeId).filter(Boolean), polyline: r.polyline, me: { ...position, accuracyM }, hazards: s.current.hazards ?? [] });
       if (u.offRoute && u.offRouteStreak === 1) log(`Off route by ${u.distanceToRouteM} m — checking…`);
       if (u.reroute) await reroute(position, still, 'Recalculating route from your current position…');
       const fresh = (u.disruptionsAhead ?? []).find((e) => !s.current.seenEvents.has(e.id));
@@ -95,7 +108,7 @@ export function NavigationPanel({ active, onView, onExit }) {
       } });
       setAlert({ ...ev, position, still });
       if (!event.area) s.current.hazards = [...(s.current.hazards ?? []), ev.event];
-      onView({ polyline: s.current.route.polyline, me: position, hazards: s.current.hazards });
+      onView({ remainingIds: s.current.remaining.map((w) => w.placeId).filter(Boolean), polyline: s.current.route.polyline, me: position, hazards: s.current.hazards });
     } catch (e) { log(`Could not evaluate: ${e.message}`); if (pause) s.current.rerouting = false; }
   }
 
@@ -103,7 +116,7 @@ export function NavigationPanel({ active, onView, onExit }) {
     const a = alert; setAlert(null);
     if (accept && a.alternative) {
       setLiveRoute(a.alternative.route);
-      onView({ polyline: a.alternative.route.polyline, me: a.position, hazards: s.current.hazards ?? [] });
+      onView({ remainingIds: s.current.remaining.map((w) => w.placeId).filter(Boolean), polyline: a.alternative.route.polyline, me: a.position, hazards: s.current.hazards ?? [] });
       log(`Rerouted around ${a.event.title.toLowerCase()}: ${fmtDuration(a.alternative.durationS)} to go`);
     } else log(`Kept the current route${a.current.blocked ? ' — warning: it is reported as blocked' : ''}`);
     s.current.rerouting = false;
@@ -116,7 +129,7 @@ export function NavigationPanel({ active, onView, onExit }) {
       const r = await api('/routes', { method: 'POST', body: { origin: { label: 'Current position', lat: position.lat, lng: position.lng }, destination: strip(destination), waypoints: still.map(strip), utcOffsetMin: offset } });
       setLiveRoute(r.route);
       s.current.detour = 0;
-      onView({ polyline: r.route.polyline, me: position });
+      onView({ remainingIds: s.current.remaining.map((w) => w.placeId).filter(Boolean), polyline: r.route.polyline, me: position });
       log(`New route: ${fmtDuration(r.route.durationS)}, ${fmtDistance(r.route.distanceM)} (${r.route.source === 'simulated' ? 'simulated data' : 'provider'})`);
     } catch (e) {
       log(`Could not recalculate: ${e.message}. Keeping the previous route.`);

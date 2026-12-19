@@ -21,7 +21,8 @@ export function TripPlanner({ geo, simulated }) {
   // One idempotency key per draft: double-clicking "Save" cannot create two trips.
   const [idemKey, setIdemKey] = useState(() => crypto.randomUUID());
   const [aiPreview, setAiPreview] = useState(null); // AI-proposed route shown on the map (not saved)
-  const [navigating, setNavigating] = useState(null); // { stops, route } while live navigation runs
+  const [navigating, setNavigating] = useState(null); // { stops, route, arriveBy, tripId?, version?, revision, session } while navigating
+  const [aiSaved, setAiSaved] = useState(null);       // the trip saved from the AI plan (so changes while driving revise it)
   const [navView, setNavView] = useState(null);       // { polyline, me } from the navigation panel
 
   // Use current location as origin when permission is granted.
@@ -67,9 +68,16 @@ export function TripPlanner({ geo, simulated }) {
   // Voice "yes, start navigation": the same action as the Start navigation button, for the AI-proposed route.
   function startAiNavigation() {
     if (navigating || !aiPreview?.route) return false;
-    setNavigating({ stops: aiPreview.stops, route: aiPreview.route, arriveBy: aiPreview.arriveBy ?? null });
+    setNavigating({ stops: aiPreview.stops, route: aiPreview.route, arriveBy: aiPreview.arriveBy ?? null, tripId: aiSaved?.id, version: aiSaved?.version, revision: 0, session: crypto.randomUUID() });
     return true;
   }
+
+  // A change confirmed while driving was saved as a new revision of the active trip: follow the new route.
+  function onRouteChanged({ trip, stops, route, arriveBy }) {
+    setNavigating((n) => (n ? { ...n, stops, route, arriveBy: arriveBy ?? n.arriveBy, tripId: trip.id, version: trip.version, revision: (n.revision ?? 0) + 1 } : n));
+    setAiPreview(null);
+  }
+  const activeTrip = navigating?.tripId ? { tripId: navigating.tripId, ...(navView?.remainingIds ? { remainingPlaceIds: navView.remainingIds } : {}) } : null;
 
   // "Edit manually": copy the AI plan into the manual form (the user stays in control).
   function loadPlan(p) {
@@ -87,11 +95,12 @@ export function TripPlanner({ geo, simulated }) {
     <div className="planner">
       <aside className="panel">
         {navigating ? (
-          <NavigationPanel key={navigating.route.polyline} active={navigating} onView={setNavView} onExit={() => { setNavigating(null); setNavView(null); }} />
+          <NavigationPanel key={navigating.session} active={navigating} onView={setNavView} onExit={() => { setNavigating(null); setNavView(null); }} />
         ) : activeRoute && (
-          <button className="primary start-nav" onClick={() => setNavigating(activeRoute)}>▶ Start navigation</button>
+          <button className="primary start-nav" onClick={() => setNavigating({ ...activeRoute, tripId: plan ? saved?.id : aiSaved?.id, version: plan ? saved?.version : aiSaved?.version, revision: 0, session: crypto.randomUUID() })}>▶ Start navigation</button>
         )}
-        <AgentPanel location={geo.position} onPreview={setAiPreview} onUseManually={loadPlan} onStartNavigation={startAiNavigation} driving={Boolean(navigating && navView)} />
+        <AgentPanel location={navView?.me ?? geo.position} onPreview={(p) => { setAiPreview(p); if (!p) setAiSaved(null); }} onUseManually={loadPlan} onStartNavigation={startAiNavigation}
+                    onSaved={setAiSaved} activeTrip={activeTrip} onRouteChanged={onRouteChanged} driving={Boolean(navigating && navView)} />
         <SignCheck location={geo.position} />
         <h2 className="divider"><span>or plan manually</span></h2>
         <section>

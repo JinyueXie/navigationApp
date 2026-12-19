@@ -17,7 +17,7 @@ const EXAMPLES = [
  * Nothing is saved until the user presses Confirm. On any AI failure the user's text is kept
  * and the manual planner below stays available.
  */
-export function AgentPanel({ location, onPreview, onUseManually, onStartNavigation, driving = false }) {
+export function AgentPanel({ location, onPreview, onUseManually, onStartNavigation, onSaved = () => {}, activeTrip = null, onRouteChanged = () => {}, driving = false }) {
   const [text, setText] = useState('');
   const [convId, setConvId] = useState(null);
   const [result, setResult] = useState(null);
@@ -91,6 +91,8 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
           ...(location ? { location: { lat: location.lat, lng: location.lng } } : {}),
           utcOffsetMin: -new Date().getTimezoneOffset(),
           inputMode: voiceTurn.current ? 'voice' : 'text',
+          // While navigating a saved trip, a request changes THAT trip (the server loads it; position = simulated or GPS).
+          ...(activeTrip ? { activeTrip } : {}),
         },
       });
       setConvId(r.conversationId);
@@ -105,13 +107,8 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
       if (r.status === 'proposed') {
         const key = crypto.randomUUID(); // one key per proposal: double-tap safe
         setConfirmKey(key); confirmKeyRef.current = key;
-        const p = r.plan;
-        onPreview({
-          stops: [{ ...p.origin, kind: 'origin' }, ...p.waypoints.map((w) => ({ ...w, kind: 'waypoint' })), { ...p.destination, kind: 'destination' }],
-          polyline: r.route.polyline,
-          route: r.route,
-          arriveBy: p.arriveBy,
-        });
+        // A change to the trip being driven is not previewed over the live route; it applies on Confirm.
+        if (!r.revisesTripId) onPreview(previewOf(r));
         setText('');
       } else if (r.status === 'clarify') {
         setText('');
@@ -126,9 +123,17 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
   async function confirm(byVoice = false) {
     setBusy(true); setError(null);
     try {
-      const { trip } = await api('/agent/confirm', { method: 'POST', body: { conversationId: convIdRef.current }, headers: { 'Idempotency-Key': confirmKeyRef.current } });
+      const r = resultRef.current;
+      const { trip, revised } = await api('/agent/confirm', { method: 'POST', body: { conversationId: convIdRef.current }, headers: { 'Idempotency-Key': confirmKeyRef.current } });
       setSaved(trip);
-      if (byVoice === true) say('Saved. Do you want to start navigation?', { expect: 'start_navigation' });
+      if (revised) {
+        const p = previewOf(r);
+        onRouteChanged({ trip, stops: p.stops, route: trip.route ?? r.route, arriveBy: p.arriveBy });
+        if (byVoice === true) say('Route updated.');
+      } else {
+        onSaved(trip);
+        if (byVoice === true) say('Saved. Do you want to start navigation?', { expect: 'start_navigation' });
+      }
     } catch (e) { setError(e.message); if (byVoice === true) say('Sorry, I could not save it.'); }
     finally { setBusy(false); }
   }
@@ -261,9 +266,10 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
             </details>
           )}
           <p className="hint">Route data: <SourceBadge source={result.route.source} />{!result.route.trafficAware && ' · no live traffic'}</p>
-          {saved ? <p className="ok">Saved to history.</p> : (
+          {result.revisesTripId && !saved && <p className="hint">This changes the trip you are driving. Confirm to switch to the new route (saved as a new version of the trip).</p>}
+          {saved ? <p className="ok">{result.revisesTripId ? `Route updated — saved as version ${saved.version} of this trip.` : 'Saved to history.'}</p> : (
             <div className="row">
-              <button className={`primary ${driving ? 'big' : ''}`} disabled={busy} onClick={confirm}>Confirm &amp; save</button>
+              <button className={`primary ${driving ? 'big' : ''}`} disabled={busy} onClick={confirm}>{result.revisesTripId ? 'Confirm change' : 'Confirm & save'}</button>
               <button type="button" onClick={() => onUseManually(result.plan)}>Edit manually</button>
             </div>
           )}
@@ -312,4 +318,15 @@ function Sources({ citations = [], abstained, showText = false }) {
       </ul>
     </div>
   );
+}
+
+/** The map preview / navigation stops of a proposed plan. */
+function previewOf(r) {
+  const p = r.plan;
+  return {
+    stops: [{ ...p.origin, kind: 'origin' }, ...p.waypoints.map((w) => ({ ...w, kind: 'waypoint' })), { ...p.destination, kind: 'destination' }],
+    polyline: r.route.polyline,
+    route: r.route,
+    arriveBy: p.arriveBy,
+  };
 }

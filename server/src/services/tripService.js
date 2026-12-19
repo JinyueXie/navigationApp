@@ -2,10 +2,14 @@ import { query, withTx } from '../db/pool.js';
 import { maps } from '../adapters/maps/index.js';
 import { checkFeasibility } from './planning.js';
 import { predictRange } from './etaModel.js';
-import { notFound } from '../lib/errors.js';
+import { notFound, conflict } from '../lib/errors.js';
 
 // The server decides provenance; a client cannot label its own coordinates as "verified".
 const sourceOf = (p) => (!p.placeId ? 'user' : maps.name === 'mock' ? 'simulated' : 'provider');
+// Privacy: a start point that is the user's own position (no placeId) is stored rounded to ~100 m,
+// so trip history is not a precise location history. Verified places keep their exact coordinates.
+const round3 = (v) => Math.round(v * 1000) / 1000;
+const storedPoint = (s) => (s.kind === 'origin' && !s.placeId ? { ...s, lat: round3(s.lat), lng: round3(s.lng) } : s);
 
 /** Compute a route through the provider and attach the deterministic feasibility check. */
 export async function planRoute({ origin, destination, waypoints = [], departAt, arriveBy, avoidTolls, utcOffsetMin = 0 }) {
@@ -29,7 +33,7 @@ export async function createTrip(user, body, { author = 'user', reason = 'Initia
     { ...body.origin, kind: 'origin' },
     ...body.waypoints.map((w) => ({ ...w, kind: 'waypoint' })),
     { ...body.destination, kind: 'destination' },
-  ];
+  ].map(storedPoint);
 
   return withTx(async (c) => {
     const { rows: [trip] } = await c.query(
@@ -55,6 +59,54 @@ export async function createTrip(user, body, { author = 'user', reason = 'Initia
     );
     return { ...(await getTrip(user, trip.id, c)), route, feasibility };
   });
+}
+
+/**
+ * Change a saved trip (e.g. a stop added during navigation) as a NEW REVISION: the route is recomputed from
+ * the current position, the stops ahead are replaced, trips.version goes up by one and the full plan is
+ * kept in trip_revisions. `expectedVersion` (optimistic concurrency) stops a stale plan from overwriting a
+ * newer one; the HTTP layer adds an Idempotency-Key so a double tap cannot create two revisions.
+ * The current position is used for routing only and is not stored as a stop.
+ */
+export async function reviseTrip(user, tripId, expectedVersion, body, { author = 'user', reason = 'Plan changed' } = {}) {
+  const { route, feasibility } = await planRoute(body);
+  const ahead = [
+    ...body.waypoints.map((w) => ({ ...w, kind: 'waypoint' })),
+    { ...body.destination, kind: 'destination' },
+  ];
+  return withTx(async (c) => {
+    const { rows: [cur] } = await c.query('SELECT id, version FROM trips WHERE id=$1 AND user_id=$2 FOR UPDATE', [tripId, user.id]);
+    if (!cur) throw notFound('Trip not found');
+    if (cur.version !== expectedVersion) throw conflict('This trip was changed in the meantime. Please ask for the change again.');
+    const version = cur.version + 1;
+    await c.query(
+      `UPDATE trips SET route_provider=$3, route_polyline=$4, distance_m=$5, duration_s=$6, route_computed_at=now(),
+              feasibility=$7, arrive_by=$8, objective=$9, version=$10
+        WHERE id=$1 AND user_id=$2`,
+      [tripId, user.id, route.provider, route.polyline, route.distanceM, route.durationS, feasibility, body.arriveBy ?? null, body.objective, version],
+    );
+    // Keep the original start; replace everything ahead (stops already passed live on in the earlier revision).
+    await c.query(`DELETE FROM stops WHERE trip_id=$1 AND kind <> 'origin'`, [tripId]);
+    for (const [i, s] of ahead.entries()) {
+      await c.query(
+        `INSERT INTO stops (trip_id, seq, kind, category, label, address, provider, provider_place_id, lat, lng, source, dwell_s)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [tripId, i + 1, s.kind, s.category ?? null, s.label, s.address ?? null, s.placeId ? maps.name : null,
+          s.placeId ?? null, s.lat, s.lng, sourceOf(s), (s.dwellMin ?? 0) * 60],
+      );
+    }
+    await c.query(
+      `INSERT INTO trip_revisions (trip_id, version, author, reason, plan, confirmed) VALUES ($1, $2, $3, $4, $5, true)`,
+      [tripId, version, author, reason, { from: 'current position (not stored)', stops: ahead, objective: body.objective, arriveBy: body.arriveBy ?? null }],
+    );
+    return { ...(await getTrip(user, tripId, c)), route, feasibility };
+  });
+}
+
+export async function listRevisions(user, tripId) {
+  await getTrip(user, tripId); // ownership check (404 for someone else's trip)
+  const { rows } = await query('SELECT version, author, reason, plan, confirmed, created_at FROM trip_revisions WHERE trip_id=$1 ORDER BY version', [tripId]);
+  return rows;
 }
 
 export async function getTrip(user, id, c = { query }) {

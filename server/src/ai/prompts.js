@@ -1,6 +1,6 @@
 // Prompt/version management. Every agent run stores PROMPT_VERSION in agent_runs,
 // so evaluation results can be compared across prompt changes.
-export const PROMPT_VERSION = 'planner-v1.7';
+export const PROMPT_VERSION = 'planner-v1.8';
 
 const PLANNER_V1 = `You are the trip-planning agent inside a car navigation app.
 Your job: turn the user's request into a validated multi-stop trip plan by calling tools.
@@ -47,16 +47,37 @@ Without stops: geocode_place -> compute_route -> propose_plan.
 If geocoding is ambiguous, call ask_clarification right away.`;
 
 export const prompts = {
+  'planner-v1.8': { system: PLANNER_V1 }, // v1.8: active-trip changes during navigation; typed start streets
   'planner-v1.7': { system: PLANNER_V1 }, // v1.7: server-side place resolution (unique/multiple/none)
 };
 
-export function systemPrompt({ prefs, hasLocation, localTimeLabel, voice = false }) {
+/** "HH:MM" 24h local time of an ISO instant. */
+const hhmm = (iso, off) => { const d = new Date(Date.parse(iso) + off * 60_000); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
+
+/** Context lines for a change requested while the user is driving an active trip (trusted, from the DB). */
+function activeTripLines(t, utcOffsetMin) {
+  if (!t) return [];
+  const stops = t.waypoints.map((w) => `${w.name} (placeId ${w.placeId}${w.category ? `, ${w.category}` : ''}, ${w.dwellMin ?? 0} min)`);
+  return [
+    `- ACTIVE NAVIGATION: the user is driving this trip right now (already saved).`,
+    `  Destination: ${t.destination.name} (placeId ${t.destination.placeId}).`,
+    `  Remaining stops in order: ${stops.length ? stops.join('; ') : 'none'}.`,
+    `  Arrival deadline: ${t.arriveBy ? `${hhmm(t.arriveBy, utcOffsetMin)} local (pass it as arriveByLocalTime unless the user changes or drops it)` : 'none'}.`,
+    `  A change request ("add a pharmacy after the gas station", "skip the coffee", "go to X instead") modifies THIS trip:`,
+    `  plan from originPlaceId "current_location", keep the destination and the remaining stops in their order unless the user`,
+    `  changes them, insert new stops exactly where the user says (search near the stop they mention), check the route with`,
+    `  compute_route, then call propose_plan with the FULL new stop list. The app replaces the route only after the user confirms.`,
+  ];
+}
+
+export function systemPrompt({ prefs, hasLocation, localTimeLabel, voice = false, activeTrip = null, utcOffsetMin = 0 }) {
   const prefLines = Object.entries(prefs).map(([k, v]) => `- ${k}: ${JSON.stringify(v)}`);
   return [
     prompts[PROMPT_VERSION].system,
     '',
     `CONTEXT (from the server, trusted)`,
     `- User local time now: ${localTimeLabel}`,
+    ...activeTripLines(activeTrip, utcOffsetMin),
     ...(voice ? ['- This message came from SPEECH RECOGNITION and may contain recognition errors (e.g. "Avalon mole" = "Avalon Mall"). Interpret it sensibly; if the meaning is unclear, ask. Keep replies short: they will be spoken aloud.'] : []),
     `- User location shared: ${hasLocation ? 'yes (use originPlaceId "current_location")' : 'NO (ask for or geocode a starting address)'}`,
     `- Active saved preferences (set explicitly by the user):`,

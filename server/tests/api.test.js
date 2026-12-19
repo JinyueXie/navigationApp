@@ -168,6 +168,68 @@ describe('AI planner endpoints (scripted model, real DB)', () => {
   });
 });
 
+describe('changing the active trip during navigation (trip revisions)', () => {
+  test('a confirmed change while driving becomes version 2 of the same trip; replays and stale plans are safe', async () => {
+    const express = (await import('express')).default;
+    const { agentRouter } = await import('../src/routes/agent.js');
+    const { requireAuth } = await import('../src/middleware/auth.js');
+    const { errorHandler } = await import('../src/middleware/errors.js');
+    const { createScriptedAdapter } = await import('../src/ai/modelAdapter.js');
+    const { query } = await import('../src/db/pool.js');
+
+    // A saved trip being navigated: gas -> Avalon Mall.
+    const saved = await request(app).post('/api/trips').set(auth()).set('Idempotency-Key', crypto.randomUUID()).send({ origin, destination: avalon, waypoints: [gas], objective: 'fastest', utcOffsetMin: -210 });
+    expect(saved.status).toBe(201);
+    const tripId = saved.body.trip.id;
+    expect(saved.body.trip.version).toBe(1);
+
+    const seen = [];
+    const model = createScriptedAdapter([
+      (messages) => { seen.push(messages[0].content); return { tool: 'search_nearby_places', args: { nearPlaceId: 'mock-gas-kenmount', searches: [{ category: 'pharmacy', requireAccessibleParking: false }] } }; },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: 5, priority: 'must' }, { placeId: 'mock-pharmacy', dwellMin: null, priority: 'must' }], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Added a pharmacy after the gas station.' } },
+    ]);
+    const ai = express().use(express.json()).use(requireAuth).use('/agent', agentRouter({ model })).use(errorHandler);
+    const here = { lat: 47.5700, lng: -52.7400 }; // simulated position along the route
+
+    // Someone else cannot pass this trip as their active trip.
+    const foreign = await request(ai).post('/agent/plan').set(auth(otherToken)).send({ message: 'add a pharmacy', location: here, activeTrip: { tripId } });
+    expect(foreign.status).toBe(404);
+
+    const plan = await request(ai).post('/agent/plan').set(auth()).send({ message: 'Add a pharmacy after the gas station', location: here, utcOffsetMin: -210, activeTrip: { tripId, remainingPlaceIds: ['mock-gas-kenmount'] } });
+    expect(plan.body).toMatchObject({ status: 'proposed', revisesTripId: tripId, requiresConfirmation: true });
+    expect(seen[0]).toContain('ACTIVE NAVIGATION');
+    expect(seen[0]).toContain('Kenmount Fuel');
+
+    const key = crypto.randomUUID();
+    const c1 = await request(ai).post('/agent/confirm').set(auth()).set('Idempotency-Key', key).send({ conversationId: plan.body.conversationId });
+    expect(c1.status).toBe(200);
+    expect(c1.body).toMatchObject({ revised: true, version: 2 });
+    expect(c1.body.trip.id).toBe(tripId);
+    expect(c1.body.trip.stops.map((s) => s.kind)).toEqual(['origin', 'waypoint', 'waypoint', 'destination']);
+    expect(c1.body.trip.stops.map((s) => s.category)).toEqual([null, 'gas_station', 'pharmacy', null]);
+    const c2 = await request(ai).post('/agent/confirm').set(auth()).set('Idempotency-Key', key).send({ conversationId: plan.body.conversationId });
+    expect(c2.body.version).toBe(2); // replayed, not version 3
+
+    const revs = await request(app).get(`/api/trips/${tripId}/revisions`).set(auth());
+    expect(revs.body.revisions.map((r) => [r.version, r.author])).toEqual([[1, 'user'], [2, 'agent']]);
+    expect(revs.body.revisions[1].reason).toMatch(/Changed during navigation/);
+    const { rows } = await query('SELECT count(*)::int AS n FROM trip_revisions WHERE trip_id=$1', [tripId]);
+    expect(rows[0].n).toBe(2);
+
+    // A stale change (based on version 1) is refused instead of overwriting version 2.
+    const { reviseTrip } = await import('../src/services/tripService.js');
+    await expect(reviseTrip({ id: saved.body.trip.user_id ?? (await query('SELECT user_id FROM trips WHERE id=$1', [tripId])).rows[0].user_id }, tripId, 1,
+      { origin: here, destination: avalon, waypoints: [], objective: 'fastest' })).rejects.toMatchObject({ status: 409 });
+  });
+
+  test('the user\'s own start position is stored rounded (~100 m), verified places exactly', async () => {
+    const r = await request(app).post('/api/trips').set(auth()).set('Idempotency-Key', crypto.randomUUID()).send({ origin: { label: 'Current location', lat: 47.575123, lng: -52.730987 }, destination: avalon, objective: 'fastest' });
+    const [o, d] = [r.body.trip.stops[0], r.body.trip.stops.at(-1)];
+    expect([o.lat, o.lng]).toEqual([47.575, -52.731]);
+    expect([d.lat, d.lng]).toEqual([avalon.lat, avalon.lng]);
+  });
+});
+
 describe('live endpoints: ETA range and disruptions', () => {
   test('navigation update returns an ETA range and the disruption ahead; evaluate recommends a reroute', async () => {
     const { encodePolyline } = await import('../src/lib/geo.js');

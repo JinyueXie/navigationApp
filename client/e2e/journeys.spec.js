@@ -71,3 +71,27 @@ test('simulated drive -> goes off route -> route is recalculated', async ({ page
   await expect(log).toContainText('Recalculating route from your current position');
   await expect(log).toContainText(/New route: .* \(simulated data\)/);
 });
+
+test('change the trip while navigating -> confirm -> new route is followed and saved as version 2', async ({ page, user }) => {
+  const agent = page.locator('section.agent');
+  await agent.getByRole('textbox').fill('Take me to the mall and stop for gas');
+  await agent.getByRole('button', { name: 'Plan trip' }).click();
+  await agent.locator('ul.candidates button').filter({ hasText: 'Avalon Mall' }).click();
+  await agent.getByRole('button', { name: 'Confirm & save' }).click();
+  await expect(agent.getByText('Saved to history.')).toBeVisible();
+
+  await page.getByRole('button', { name: '▶ Start navigation' }).click();
+  const nav = page.locator('section.nav-panel');
+  await expect(nav).toBeVisible();
+
+  // Mid-trip change: the active trip and the current position go to the planner; nothing changes before Confirm.
+  await agent.getByRole('textbox').fill('Add a pharmacy after the gas station');
+  await agent.getByRole('button', { name: /Plan trip|Update plan|Send/ }).click();
+  await expect(agent.getByText('This changes the trip you are driving.')).toBeVisible();
+  await expect(agent.locator('ol.plan-stops')).toContainText(/Kenmount Fuel[\s\S]*Pharmacy[\s\S]*Avalon Mall/);
+  await agent.getByRole('button', { name: 'Confirm change' }).click();
+
+  await expect(agent.getByText('Route updated — saved as version 2 of this trip.')).toBeVisible();
+  await expect(nav.locator('ul.nav-log')).toContainText(/Route updated \(trip version 2\): .*Kenmount Fuel.*Pharmacy.*Avalon Mall/);
+  await expect(nav).toContainText(/Next: Kenmount Fuel/);
+});

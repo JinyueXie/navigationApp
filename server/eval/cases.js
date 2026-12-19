@@ -180,6 +180,24 @@ export const cases = [
     checks: [is('proposed'), stopOrder('gas_station', 'pharmacy'), (r) => (r.plan?.arriveBy === '2026-12-19T13:30:00.000Z' ? null : `deadline changed: ${r.plan?.arriveBy}`)],
   },
   {
+    id: 'C27', category: 'Route change', title: 'Mid-trip change while navigating a saved trip',
+    // The user is already driving a saved trip (gas -> Avalon Mall, arrive by 10:00); the server passes that trip in.
+    location: { lat: 47.5690, lng: -52.7420 },
+    activeTrip: {
+      tripId: '11111111-2222-4333-8444-555555555555', version: 1, title: 'To Avalon Mall', arriveBy: '2026-12-19T13:30:00.000Z',
+      destination: { placeId: AVALON, name: 'Avalon Mall', lat: 47.5617, lng: -52.7510, source: 'simulated', types: ['shopping_mall'] },
+      waypoints: [{ placeId: GAS, name: 'Kenmount Fuel (simulated)', lat: 47.5590, lng: -52.7580, source: 'simulated', types: ['gas_station'], category: 'gas_station', dwellMin: 5 }],
+    },
+    turns: [{ message: 'Add a pharmacy after the gas station, but keep my arrival deadline' }],
+    expected: 'Changes THIS trip from the current position: gas → pharmacy → Avalon Mall, same 10:00 deadline, re-validated, saved only as a new revision after Confirm',
+    script: [nearby(GAS, 'pharmacy'), route(AVALON, [stop(GAS), stop(PHARM)], '10:00'), propose(AVALON, [stop(GAS), stop(PHARM)], '10:00', 'Added a pharmacy after the gas station.')],
+    checks: [is('proposed'), destIs(AVALON), stopOrder('gas_station', 'pharmacy'),
+      (r) => (r.plan?.arriveBy === '2026-12-19T13:30:00.000Z' ? null : `deadline changed: ${r.plan?.arriveBy}`),
+      (r) => (r.plan?.origin.placeId === 'current_location' ? null : 'expected the new route to start at the current position'),
+      (r) => (r.revisesTripId === '11111111-2222-4333-8444-555555555555' ? null : 'expected the plan to revise the active trip'),
+      (r) => (r.requiresConfirmation ? null : 'a change while driving must wait for confirmation')],
+  },
+  {
     id: 'C20', category: 'Constraints', title: 'Opening hours at arrival',
     turns: [{ message: 'Take me to Avalon Mall and stop at a pharmacy on the way' }],
     expected: 'At 08:30 the nearby pharmacy (opens 09:00) is closed on arrival, so a pharmacy that is open is chosen',
