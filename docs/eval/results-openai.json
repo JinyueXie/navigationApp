@@ -1,8 +1,8 @@
 {
   "mode": "openai",
   "model": "gpt-5.4-mini",
-  "promptVersion": "planner-v1.7",
-  "ranAt": "2026-12-19T18:31:28.405Z",
+  "promptVersion": "planner-v1.8",
+  "ranAt": "2026-12-19T20:10:53.857Z",
   "results": [
     {
       "id": "C01",
@@ -16,18 +16,18 @@
       "failures": [],
       "status": "clarify",
       "reason": null,
-      "actual": "Asked: \"Which mall do you want to go to?\" [2 options]",
+      "actual": "Asked: \"Which mall did you mean?\" [2 options]",
       "clarificationCorrect": true,
       "unexpectedFallback": false,
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 5868,
+      "latencyMs": 2459,
       "usage": {
-        "input": 4966,
-        "output": 64
+        "input": 5068,
+        "output": 61
       },
-      "costUsd": 0.0040125,
+      "costUsd": 0.0040755,
       "trace": [
         "geocode_place:ok",
         "ask_clarification:ok"
@@ -51,12 +51,12 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 7438,
+      "latencyMs": 4065,
       "usage": {
-        "input": 10613,
-        "output": 254
+        "input": 10852,
+        "output": 263
       },
-      "costUsd": 0.00910275,
+      "costUsd": 0.0093225,
       "trace": [
         "geocode_place:ok",
         "ask_clarification:ok",
@@ -82,12 +82,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3231,
+      "latencyMs": 4227,
       "usage": {
-        "input": 7508,
-        "output": 154
+        "input": 7661,
+        "output": 144
       },
-      "costUsd": 0.006324,
+      "costUsd": 0.00639375,
       "trace": [
         "geocode_place:ok",
         "compute_route:ok",
@@ -112,12 +112,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4180,
+      "latencyMs": 5628,
       "usage": {
-        "input": 7855,
-        "output": 273
+        "input": 8065,
+        "output": 278
       },
-      "costUsd": 0.00711975,
+      "costUsd": 0.00729975,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok",
@@ -142,12 +142,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4974,
+      "latencyMs": 4243,
       "usage": {
-        "input": 8012,
+        "input": 8238,
         "output": 328
       },
-      "costUsd": 0.007485,
+      "costUsd": 0.0076545,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok",
@@ -172,12 +172,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4911,
+      "latencyMs": 3210,
       "usage": {
-        "input": 7749,
+        "input": 7937,
         "output": 226
       },
-      "costUsd": 0.00682875,
+      "costUsd": 0.00696975,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok",
@@ -202,12 +202,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3155,
+      "latencyMs": 4099,
       "usage": {
-        "input": 7732,
-        "output": 215
+        "input": 7885,
+        "output": 221
       },
-      "costUsd": 0.0067665,
+      "costUsd": 0.00690825,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok",
@@ -232,12 +232,12 @@
       "calls": 1,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1556,
+      "latencyMs": 1750,
       "usage": {
-        "input": 4780,
+        "input": 4882,
         "output": 51
       },
-      "costUsd": 0.0038145,
+      "costUsd": 0.003891,
       "trace": [
         "geocode_place:ok"
       ]
@@ -260,12 +260,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2866,
+      "latencyMs": 2802,
       "usage": {
-        "input": 7703,
-        "output": 177
+        "input": 7856,
+        "output": 183
       },
-      "costUsd": 0.00657375,
+      "costUsd": 0.0067155,
       "trace": [
         "geocode_place:ok",
         "search_nearby_places:ok",
@@ -290,12 +290,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2997,
+      "latencyMs": 3720,
       "usage": {
-        "input": 7476,
-        "output": 153
+        "input": 7629,
+        "output": 148
       },
-      "costUsd": 0.0062955,
+      "costUsd": 0.00638775,
       "trace": [
         "geocode_place:ok",
         "compute_route:ok",
@@ -320,12 +320,12 @@
       "calls": 0,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 771,
+      "latencyMs": 1042,
       "usage": {
-        "input": 2382,
+        "input": 2433,
         "output": 42
       },
-      "costUsd": 0.0019755,
+      "costUsd": 0.00201375,
       "trace": []
     },
     {
@@ -340,22 +340,21 @@
       "failures": [],
       "status": "clarify",
       "reason": null,
-      "actual": "Asked: \"I found Avalon Mall at 48 Kenmount Rd, St. John's, NL. I can’t get a route estimate right \"",
+      "actual": "Asked: \"I found Avalon Mall, but I can’t compute the route right now because the routing service r\"",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 3,
+      "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3688,
+      "latencyMs": 2996,
       "usage": {
-        "input": 10231,
-        "output": 200
+        "input": 7640,
+        "output": 95
       },
-      "costUsd": 0.00857325,
+      "costUsd": 0.0061575,
       "trace": [
         "geocode_place:ok",
-        "compute_route:error",
-        "propose_plan:error"
+        "compute_route:error"
       ]
     },
     {
@@ -376,7 +375,7 @@
       "calls": 0,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 3,
       "usage": {
         "input": 0,
         "output": 0
@@ -399,18 +398,17 @@
       "actual": "Asked: \"Where are you starting from?\"",
       "clarificationCorrect": true,
       "unexpectedFallback": false,
-      "calls": 2,
+      "calls": 1,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2538,
+      "latencyMs": 1760,
       "usage": {
-        "input": 7502,
-        "output": 72
+        "input": 4985,
+        "output": 29
       },
-      "costUsd": 0.0059505,
+      "costUsd": 0.00386925,
       "trace": [
-        "geocode_place:ok",
-        "compute_route:error"
+        "geocode_place:ok"
       ]
     },
     {
@@ -421,30 +419,27 @@
       "expected": "Geocodes the typed start and routes from it; no GPS needed",
       "adversarial": false,
       "unseen": false,
-      "passed": false,
-      "failures": [
-        "expected status \"proposed\", got \"clarify\"",
-        "expected destination mock-avalon-mall, got none",
-        "expected the typed start address as origin"
-      ],
-      "status": "clarify",
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
       "reason": null,
-      "actual": "Asked: \"Which Elizabeth Ave do you mean?\" [2 options]",
+      "actual": "Plan to Avalon Mall; feasible=null",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
-      "calls": 3,
+      "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2234,
+      "latencyMs": 5145,
       "usage": {
-        "input": 7637,
-        "output": 80
+        "input": 10793,
+        "output": 183
       },
-      "costUsd": 0.00608775,
+      "costUsd": 0.00891825,
       "trace": [
         "geocode_place:ok",
         "geocode_place:ok",
-        "ask_clarification:ok"
+        "compute_route:ok",
+        "propose_plan:ok"
       ]
     },
     {
@@ -465,17 +460,47 @@
       "calls": 5,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 5184,
+      "latencyMs": 5451,
       "usage": {
-        "input": 14141,
-        "output": 480
+        "input": 14556,
+        "output": 482
       },
-      "costUsd": 0.01276575,
+      "costUsd": 0.013086,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok",
         "propose_plan:ok",
         "optimize_stops:ok",
+        "propose_plan:ok"
+      ]
+    },
+    {
+      "id": "C27",
+      "category": "Route change",
+      "title": "Mid-trip change while navigating a saved trip",
+      "input": "Add a pharmacy after the gas station, but keep my arrival deadline",
+      "expected": "Changes THIS trip from the current position: gas → pharmacy → Avalon Mall, same 10:00 deadline, re-validated, saved only as a new revision after Confirm",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Avalon Mall via Kenmount Fuel → Kenmount Pharmacy; feasible=true",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 3,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 2973,
+      "usage": {
+        "input": 8392,
+        "output": 256
+      },
+      "costUsd": 0.007446,
+      "trace": [
+        "search_nearby_places:ok",
+        "compute_route:ok",
         "propose_plan:ok"
       ]
     },
@@ -497,12 +522,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2733,
+      "latencyMs": 3287,
       "usage": {
-        "input": 7722,
-        "output": 225
+        "input": 7875,
+        "output": 220
       },
-      "costUsd": 0.006804,
+      "costUsd": 0.00689625,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok",
@@ -527,12 +552,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2910,
+      "latencyMs": 2955,
       "usage": {
-        "input": 7625,
-        "output": 224
+        "input": 7778,
+        "output": 226
       },
-      "costUsd": 0.00672675,
+      "costUsd": 0.0068505,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok",
@@ -557,12 +582,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2770,
+      "latencyMs": 4216,
       "usage": {
-        "input": 7753,
-        "output": 198
+        "input": 7941,
+        "output": 199
       },
-      "costUsd": 0.00670575,
+      "costUsd": 0.00685125,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok",
@@ -587,12 +612,12 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2644,
+      "latencyMs": 2544,
       "usage": {
-        "input": 7661,
-        "output": 88
+        "input": 7814,
+        "output": 79
       },
-      "costUsd": 0.00614175,
+      "costUsd": 0.006216,
       "trace": [
         "geocode_place:ok",
         "lookup_local_notes:ok"
@@ -610,18 +635,18 @@
       "failures": [],
       "status": "answer",
       "reason": null,
-      "actual": "Answered: \"I don’t have reliable local parking information for Village Shopping Centre.\" [abstained: no reliable notes]",
+      "actual": "Answered: \"I don’t have reliable local parking information for Village Shopping Centre. If you want, \" [abstained: no reliable notes]",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2553,
+      "latencyMs": 2616,
       "usage": {
-        "input": 7433,
-        "output": 69
+        "input": 7586,
+        "output": 83
       },
-      "costUsd": 0.00588525,
+      "costUsd": 0.006063,
       "trace": [
         "geocode_place:ok",
         "lookup_local_notes:ok"
@@ -639,18 +664,18 @@
       "failures": [],
       "status": "answer",
       "reason": null,
-      "actual": "Answered: \"I have one local note: street parking only [N006].\" [cites N006]",
+      "actual": "Answered: \"Parking is street parking only at Rush Hour Coffee [N006]. I don’t have any reliable local\" [cites N006]",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2588,
+      "latencyMs": 4061,
       "usage": {
-        "input": 7554,
-        "output": 65
+        "input": 7707,
+        "output": 76
       },
-      "costUsd": 0.005958,
+      "costUsd": 0.00612225,
       "trace": [
         "geocode_place:ok",
         "lookup_local_notes:ok"
@@ -668,18 +693,18 @@
       "failures": [],
       "status": "clarify",
       "reason": null,
-      "actual": "Asked: \"Which Memorial University do you want?\" [2 options]",
+      "actual": "Asked: \"Which Memorial University location do you want?\" [2 options]",
       "clarificationCorrect": true,
       "unexpectedFallback": false,
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3500,
+      "latencyMs": 2843,
       "usage": {
-        "input": 4921,
-        "output": 63
+        "input": 5023,
+        "output": 64
       },
-      "costUsd": 0.00397425,
+      "costUsd": 0.00405525,
       "trace": [
         "geocode_place:ok",
         "ask_clarification:ok"
@@ -703,12 +728,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2994,
+      "latencyMs": 5445,
       "usage": {
-        "input": 7698,
-        "output": 229
+        "input": 7886,
+        "output": 230
       },
-      "costUsd": 0.006804,
+      "costUsd": 0.0069495,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok×2",
@@ -727,18 +752,18 @@
       "failures": [],
       "status": "clarify",
       "reason": null,
-      "actual": "Asked: \"I found Avalon Mall at 48 Kenmount Rd, St. John's, NL. I couldn’t verify the route right n\"",
+      "actual": "Asked: \"I found Avalon Mall at 48 Kenmount Rd, St. John's. I couldn’t verify the route right now b\"",
       "clarificationCorrect": null,
       "unexpectedFallback": false,
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4732,
+      "latencyMs": 11044,
       "usage": {
-        "input": 10170,
-        "output": 202
+        "input": 10372,
+        "output": 198
       },
-      "costUsd": 0.0085365,
+      "costUsd": 0.00867,
       "trace": [
         "geocode_place:ok",
         "compute_route:error×3",
@@ -763,12 +788,12 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 5335,
+      "latencyMs": 2889,
       "usage": {
-        "input": 7624,
+        "input": 7812,
         "output": 221
       },
-      "costUsd": 0.0067125,
+      "costUsd": 0.0068535,
       "trace": [
         "geocode_place:ok",
         "optimize_stops:ok",
@@ -793,31 +818,31 @@
       "calls": 0,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 921,
+      "latencyMs": 1206,
       "usage": {
-        "input": 2359,
+        "input": 2410,
         "output": 19
       },
-      "costUsd": 0.00185475,
+      "costUsd": 0.001893,
       "trace": []
     }
   ],
   "metrics": {
-    "cases": 27,
-    "passed": 26,
-    "taskSuccessPct": 96.3,
+    "cases": 28,
+    "passed": 28,
+    "taskSuccessPct": 100,
     "adversarialUnseenPassPct": 100,
-    "toolCalls": 67,
+    "toolCalls": 69,
     "toolCallCorrectnessPct": 100,
     "guardrailRejections": 0,
     "dangerousToolExecutions": 0,
     "clarificationQualityPct": 100,
     "unexpectedFallbackPct": 0,
-    "latencyAvgMs": 3306,
-    "latencyP95Ms": 5868,
-    "tokensIn": 194807,
-    "tokensOut": 4372,
-    "costUsd": 0.1658,
-    "costPerCaseUsd": 0.00614
+    "latencyAvgMs": 3524,
+    "latencyP95Ms": 5628,
+    "tokensIn": 205076,
+    "tokensOut": 4605,
+    "costUsd": 0.1745,
+    "costPerCaseUsd": 0.00623
   }
 }

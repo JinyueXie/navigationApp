@@ -58,17 +58,19 @@ Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIR
 | POST | `/places/geocode` | Resolve text to verified navigation targets + a `resolution` decision (`unique` / `multiple` / `none`) |
 | POST | `/places/nearby` | Category search (allow-listed categories) near a point |
 | POST | `/routes` | Compute a multi-stop route + deadline feasibility (no save) |
-| POST | `/agent/plan` | AI planner: `{message, conversationId?, selectedPlaceId?, location?, utcOffsetMin}` → `clarify` / `proposed` / `fallback` |
-| POST | `/agent/confirm` | Save the proposed AI plan — **requires `Idempotency-Key`** |
-| POST | `/navigation/update` | Live progress: `{position, accuracyM, polyline, routeDurationS, remainingDwellS, offRouteStreak}` → off-route, reroute flag, ETA. Position is not stored |
+| POST | `/agent/plan` | AI planner: `{message, conversationId?, selectedPlaceId?, location?, utcOffsetMin, inputMode?, activeTrip?}` → `clarify` / `proposed` / `fallback`. `activeTrip: {tripId, remainingPlaceIds?}` while navigating a saved trip: the server loads it (404 if not yours) and the proposal carries `revisesTripId` |
+| POST | `/agent/confirm` | Save the proposed AI plan — **requires `Idempotency-Key`**. New trip → `201 {trip, revised:false, version:1}`; change to the active trip → `200 {trip, revised:true, version:2}` (new `trip_revisions` row; `409 CONFLICT` if the trip changed meanwhile; same key replays the same answer) |
+| POST | `/navigation/update` | Live progress: `{position, accuracyM, polyline, routeDurationS, remainingDwellS, offRouteStreak}` → off-route, reroute flag, ETA range, `weather` summary, and `disruptionsAhead` (simulated, user and provider-weather events, each with `source`, `verified`, `provider`, `area`, `delayS`). Position is not stored |
 | GET | `/trips` | Trip history (`?limit=&before=`) |
 | POST | `/trips` | Save a trip — **requires `Idempotency-Key`** |
 | GET / DELETE | `/trips/:id` | View or delete one trip |
+| GET | `/trips/:id/revisions` | All versions of a trip `{revisions:[{version, author, reason, plan, confirmed, created_at}]}` |
 | DELETE | `/trips` | Delete all history |
 | GET | `/preferences` | List explicit preferences |
 | PUT / DELETE | `/preferences/:key` | Set or delete one preference |
 | GET | `/eta/model` | The prototype ETA model: label (simulated dataset, seed 42) and fitted per-hour P10/P50/P90 table |
-| GET | `/disruptions` | The user's active disruption events (simulated / user-reported), each with `source` and `verified` |
+| GET | `/weather` | `?lat=&lng=` → **real** weather near the point: Open-Meteo conditions + Environment Canada alerts, `status` (`live` / `partial` / `unavailable` / `off`), `sources`, `hazards`, and the derived provider events (`source:"provider"`, `verified:true`). Never fails because a provider is down |
+| GET | `/disruptions` | The user's simulated / user-reported events, each with `source` and `verified` (provider weather events come from `/weather` and `/navigation/update`) |
 | DELETE | `/disruptions` | Clear the user's disruption events |
 | POST | `/disruptions/simulate` | Demo: `{type, position, polyline, aheadM?}` → places a **simulated** event on the route ahead (`201`) |
 | POST | `/disruptions/report` | `{type, location, note?}` → a user-reported event, stored as **unverified** (`201`) |
@@ -77,7 +79,7 @@ Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIR
 | POST | `/voice/transcribe` | `{audio (base64 16 kHz mono WAV, ≤ ~2 MB), hints?}` → `{text, model, audioStored: false}` (voice rate tier) |
 | POST | `/vision/sign` | `{image (data URL: JPEG/PNG/WebP, ≤ ~4 MB), hint?, at?, utcOffsetMin}` → transcription + deterministic interpretation (vision rate tier) |
 
-`type` for disruptions ∈ `road_closure, congestion, severe_weather`. Voice, vision and disruption state are never written to the database; audio and images are processed in memory only.
+`type` for simulated/reported disruptions ∈ `road_closure, congestion, severe_weather`; provider weather events are `weather_alert` or `weather_conditions`. Voice, vision and disruption state are never written to the database; audio and images are processed in memory only.
 
 ### POST /places/geocode
 ```http
@@ -160,6 +162,24 @@ The client recalculates via `POST /routes` from the current position when `rerou
   "recommendation": "Reroute: the current route is blocked. The bypass adds about 3 min.", "reroute": true }
 ```
 `alternative` is `null` when no bypass avoids the event; the recommendation then says so. Nothing is rerouted until the user chooses **Reroute**.
+
+For an area-wide **provider weather** event (real data) there is no bypass; the answer is advice:
+```json
+{ "event": { "type": "weather_alert", "title": "Wind warning", "area": true, "source": "provider", "verified": true, "provider": "Environment Canada" },
+  "current": { "blocked": false, "durationS": 1320 }, "alternative": null, "impactMin": 2, "advisory": true, "reroute": false,
+  "evidence": { "source": "provider", "verified": true, "sourceLabel": "Environment Canada (verified provider data)", "providerUrl": "https://weather.gc.ca", "reportedAt": "…", "expiresAt": "…" },
+  "recommendation": "No reroute avoids an area-wide weather alert. Allow about 2 extra min (estimate) and drive to the conditions." }
+```
+
+### GET /weather
+```json
+{ "status": "live", "fetchedAt": "…", "point": { "lat": 47.6, "lng": -52.7 },
+  "sources": [ { "name": "Open-Meteo", "source": "provider", "verified": true }, { "name": "Environment Canada", "source": "provider", "verified": true } ],
+  "conditions": { "temperatureC": 3.4, "description": "overcast", "gustKmh": 30.6, "visibilityM": 25860 },
+  "hazards": { "factor": 0, "reasons": [] },
+  "alerts": [ { "type": "warning", "name": "wind", "area": "St. John's and vicinity", "expiresAt": "…" } ],
+  "events": [ { "type": "weather_alert", "title": "Wind warning", "source": "provider", "verified": true, "delayFactor": 0.1 } ], "errors": [] }
+```
 
 ### POST /voice/transcribe
 ```http
