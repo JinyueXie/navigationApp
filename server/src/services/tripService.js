@@ -14,8 +14,8 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 const storedPoint = (s) => (s.kind === 'origin' && !s.placeId ? { ...s, lat: round3(s.lat), lng: round3(s.lng) } : s);
 
 /** Compute a route through the provider and attach the deterministic feasibility check. */
-export async function planRoute({ origin, destination, waypoints = [], departAt, arriveBy, avoidTolls, utcOffsetMin = 0 }) {
-  const route = await maps.computeRoute({ origin, destination, waypoints, departAt, avoidTolls });
+export async function planRoute({ origin, destination, waypoints = [], departAt, arriveBy, avoidTolls, avoidHighways = false, utcOffsetMin = 0 }) {
+  const route = await maps.computeRoute({ origin, destination, waypoints, departAt, avoidTolls, avoidHighways });
   const feasibility = checkFeasibility({
     driveS: route.durationS,
     dwellMinutes: waypoints.map((w) => w.dwellMin ?? 0),

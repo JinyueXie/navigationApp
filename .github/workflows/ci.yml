@@ -35,6 +35,7 @@ jobs:
           psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 -f db/init/004_auth_security.sql
           psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 -f db/init/005_budget_scenic_persistence.sql
           psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 -f db/init/006_scenic_seed.sql
+          psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 -f db/init/007_saved_places.sql
       - run: npm ci
         working-directory: server
       - run: npm test
@@ -82,6 +83,7 @@ jobs:
           psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 -f db/init/004_auth_security.sql
           psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 -f db/init/005_budget_scenic_persistence.sql
           psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 -f db/init/006_scenic_seed.sql
+          psql -U nav_owner -d hariat_nav -v ON_ERROR_STOP=1 -f db/init/007_saved_places.sql
       - run: npm ci
         working-directory: server
       - run: npm ci

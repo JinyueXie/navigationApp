@@ -95,3 +95,44 @@ test('change the trip while navigating -> confirm -> new route is followed and s
   await expect(nav.locator('ul.nav-log')).toContainText(/Route updated \(trip version 2\): .*Kenmount Fuel.*Pharmacy.*Avalon Mall/);
   await expect(nav).toContainText(/Next: Kenmount Fuel/);
 });
+
+test('personalization: save "Home" and a preference -> "take me home" uses them -> inspect and delete', async ({ page, user }) => {
+  const agent = page.locator('section.agent');
+  // Nothing saved yet: the planner does not guess where home is.
+  await agent.getByRole('textbox').fill('Take me home');
+  await agent.getByRole('button', { name: 'Plan trip' }).click();
+  await expect(agent.getByText("I don't know where home is. What is the address?")).toBeVisible();
+
+  // Save a usual destination (verified place) and a routing preference.
+  await page.getByRole('button', { name: 'History & privacy' }).click();
+  await page.getByRole('checkbox', { name: 'Avoid tolls' }).click(); // saved on the server, then shown
+  await expect(page.getByRole('checkbox', { name: 'Avoid tolls' })).toBeChecked();
+  await page.getByPlaceholder('Search a place to save, e.g. Village Shopping Centre').fill('Village Shopping Centre');
+  await page.getByPlaceholder('Search a place to save, e.g. Village Shopping Centre').press('Enter');
+  await page.locator('.usual').getByRole('button', { name: /Village Shopping Centre/ }).first().click();
+  await page.getByRole('textbox', { name: 'Name for this place' }).fill('Home');
+  await page.getByRole('button', { name: 'Save place' }).click();
+  const saved = page.locator('.usual table tbody tr');
+  await expect(saved).toHaveCount(1);
+  await expect(saved.first()).toContainText('Village Shopping Centre');
+
+  // A new trip uses both, and says so.
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await agent.getByRole('textbox').fill('Take me home');
+  await agent.getByRole('button', { name: /Plan trip|Update plan|Send/ }).click();
+  await expect(agent.locator('ol.plan-stops')).toContainText('Village Shopping Centre');
+  await expect(agent.getByText('"Home" is one of your saved places: Village Shopping Centre.')).toBeVisible();
+  await expect(agent.getByText('Avoid tolls (your saved preference)')).toBeVisible();
+
+  // Manual planner: the saved place is a one-tap destination.
+  await page.getByRole('group', { name: 'Saved places' }).or(page.locator('.chips')).getByRole('button', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Calculate route' }).click();
+  await expect(page.locator('.summary')).toContainText('Avoid tolls (not applied: simulated maps cannot avoid road types)');
+
+  // Inspect and delete everything.
+  await page.getByRole('button', { name: 'History & privacy' }).click();
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'Delete all preferences and saved places' }).click();
+  await expect(page.getByText('No saved places yet.')).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Avoid tolls' })).not.toBeChecked();
+});

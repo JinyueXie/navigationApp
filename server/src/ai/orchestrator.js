@@ -19,7 +19,7 @@ import { constraintReport } from '../services/constraints.js';
 import { predictRange } from '../services/etaModel.js';
 import { notesForPlaces } from '../services/retrieval.js';
 import { planScenic } from '../services/scenic.js';
-import { costOf } from './tools.js';
+import { costOf, routeOpts } from './tools.js';
 
 export const LIMITS = {
   maxSteps: 10,         // model turns per user message (a typical plan needs 4)
@@ -114,6 +114,7 @@ export async function runAgent(p) {
   const ctx = {
     maps: p.maps, prefs: p.prefs, places: convo.places, utcOffsetMin: p.utcOffsetMin ?? 0, now,
     cost: p.cost ?? null, scenic: p.scenic ?? null,
+    savedPlaces: p.savedPlaces ?? [], // only the usual destinations this message mentions (relevant-only memory)
     citations: [], lookups: 0, // retrieval (capability H): passages used in this turn, for citations in the UI
   };
 
@@ -126,7 +127,7 @@ export async function runAgent(p) {
   }
   convo.messages.push({ role: 'user', content: userText });
 
-  const system = { role: 'system', content: systemPrompt({ prefs: p.prefs, hasLocation: convo.places.has('current_location'), localTimeLabel: isoToLocalLabel(now().toISOString(), ctx.utcOffsetMin), voice: p.inputMode === 'voice', activeTrip: convo.activeTrip, utcOffsetMin: ctx.utcOffsetMin }) };
+  const system = { role: 'system', content: systemPrompt({ prefs: p.prefs, savedLabels: (p.savedPlaces ?? []).map((s) => s.label), hasLocation: convo.places.has('current_location'), localTimeLabel: isoToLocalLabel(now().toISOString(), ctx.utcOffsetMin), voice: p.inputMode === 'voice', activeTrip: convo.activeTrip, utcOffsetMin: ctx.utcOffsetMin }) };
   const runId = await log.startRun({ model: p.model.model, promptVersion: PROMPT_VERSION, request: redactText(userText) }).catch(() => null);
   convo.lastRunId = runId;
 
@@ -264,7 +265,7 @@ async function finalizePlan(out, ctx, convo) {
   let scenic = null;
   if (out.objective === 'scenic') {
     const maxExtraMin = out.maxDetourMin ?? ctx.prefs.max_detour_min ?? 15;
-    scenic = await planScenic({ index: ctx.scenic, maps: ctx.maps, origin: computed.origin, dest, waypoints: wps, fastestRoute: route, maxExtraMin, avoidTolls: ctx.prefs.avoid_tolls === true })
+    scenic = await planScenic({ index: ctx.scenic, maps: ctx.maps, origin: computed.origin, dest, waypoints: wps, fastestRoute: route, maxExtraMin, ...routeOpts(ctx.prefs) })
       .catch((e) => ({ available: false, reason: `Scenic search failed (${e.message}). Showing the fastest route.`, tried: 0 }));
     if (scenic.available) {
       const viaAt = scenic.waypoints.indexOf(scenic.via);
@@ -296,7 +297,7 @@ async function finalizePlan(out, ctx, convo) {
   let directRoute = matches ? opt.directRoute : null;
   if (!directRoute && wps.length) {
     try {
-      const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: [], avoidTolls: ctx.prefs.avoid_tolls === true });
+      const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: [], ...routeOpts(ctx.prefs) });
       if (Number.isFinite(r?.durationS)) directRoute = r;
     } catch { /* direct route is only for the explanation */ }
   }
@@ -327,6 +328,16 @@ async function finalizePlan(out, ctx, convo) {
 
   // Fuel cost and budget: computed here from the route distance, the stored fuel price (with source and date)
   // and the user's own consumption. Unknown inputs stay unknown.
+  // Long-term memory used for this plan, said explicitly (capability D).
+  plan.usedSavedPlaces = [dest, ...plan.waypoints].filter((x) => x.savedLabel).map((x) => ({ label: x.savedLabel, name: x.name }));
+  plan.usedSavedPlaces.forEach((u) => plan.explanation.unshift(`"${u.label}" is one of your saved places: ${u.name}.`));
+  for (const [key, name] of [['avoid_tolls', 'Avoid tolls'], ['avoid_highways', 'Avoid highways']]) {
+    if (ctx.prefs[key] !== true) continue;
+    const real = route.source === 'provider';
+    plan.constraints.push({ constraint: `${name} (your saved preference)`, priority: 'prefer', status: real ? 'met' : 'unknown',
+      detail: real ? `Requested from ${route.provider ?? 'the routing provider'}` : 'Simulated maps cannot avoid road types; not applied' });
+  }
+
   plan.cost = costOf(ctx, route, plan.budgetCad);
   if (plan.budgetCad != null) {
     const c = plan.cost;
@@ -338,7 +349,7 @@ async function finalizePlan(out, ctx, convo) {
         if (w.category === 'scenic_via') continue;
         const rest = wps.filter((_, j) => j !== i);
         try {
-          const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: rest, avoidTolls: ctx.prefs.avoid_tolls === true });
+          const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: rest, ...routeOpts(ctx.prefs) });
           const rc = costOf(ctx, r, plan.budgetCad);
           plan.alternatives.push({ kind: 'skip_stop', skipPlaceId: w.placeId, priority: stops[i]?.priority ?? 'must', label: `Skip ${w.name}: fuel about $${rc.fuelCostCad.toFixed(2)} (${rc.withinBudget ? 'within' : 'still over'} budget)`, feasible: rc.withinBudget });
         } catch { /* alternative not available */ }
@@ -356,7 +367,7 @@ async function finalizePlan(out, ctx, convo) {
     for (const i of order.slice(0, 3)) {
       const rest = wps.filter((_, j) => j !== i);
       try {
-        const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: rest, avoidTolls: ctx.prefs.avoid_tolls === true });
+        const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: rest, ...routeOpts(ctx.prefs) });
         if (!Number.isFinite(r?.durationS)) continue;
         const f = checkFeasibility({ driveS: r.durationS, dwellMinutes: rest.map((w) => w.dwellMin), arriveBy: computed.arriveBy, now: ctx.now() });
         plan.alternatives.push({
@@ -395,6 +406,7 @@ function proposedResult(plan) {
     revisesTripId: plan.activeTrip?.tripId ?? null,
     cost: plan.cost ?? null,
     scenic: plan.scenic ?? null,
+    usedSavedPlaces: plan.usedSavedPlaces ?? [],
   };
 }
 

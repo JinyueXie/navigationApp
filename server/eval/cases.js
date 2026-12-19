@@ -14,6 +14,10 @@ const geo = (q) => ({ tool: 'geocode_place', args: { query: q } });
 const stop = (placeId, priority = 'must') => ({ placeId, dwellMin: null, priority });
 const route = (dest, stops, by = null) => ({ tool: 'compute_route', args: { originPlaceId: 'current_location', destinationPlaceId: dest, stops: stops.map((s) => ({ placeId: s.placeId, dwellMin: null })), arriveByLocalTime: by } });
 const propose = (dest, stops, by = null, summary = 'Plan ready.', extra = {}) => ({ tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: dest, stops, arriveByLocalTime: by, maxDetourMin: null, budgetCad: null, objective: 'fastest', summary, ...extra } });
+// Usual destinations the user saved (capability D); the runner passes only the ones the message mentions.
+const SAVED = (id, label, placeId, name, lat, lng) => ({ id, label, labelKey: label.toLowerCase(), place: { placeId, name, address: null, lat, lng, source: 'simulated', provider: 'mock' } });
+const HOME_SAVED = SAVED('s-home', 'Home', 'mock-village-mall', 'Village Shopping Centre', 47.5370, -52.7600);
+const WORK_SAVED = SAVED('s-work', 'Work', 'mock-avalon-mall', 'Avalon Mall', 47.5617, -52.7510);
 // A real Statistics Canada price (table 18-10-0001-01, St. John's, regular self-serve, Nov 2026), fixed for reproducibility.
 const STATCAN = { status: 'known', fuelType: 'regular', centsPerLitre: 177.3, source: 'statcan', verified: true, sourceLabel: "Statistics Canada 18-10-0001-01 (monthly average, St. John's, NL)", period: '2026-11', asOf: '2026-12-14T11:30:00.000Z' };
 
@@ -251,6 +255,23 @@ export const cases = [
     checks: [is('proposed'),
       (r) => (r.scenic?.available === false && /No scenic alternative/.test(r.scenic.reason) ? null : `expected an honest "no scenic alternative", got ${JSON.stringify(r.scenic)}`),
       (r) => ((r.plan?.waypoints ?? []).length === 0 ? null : 'expected the fastest route without a via point')],
+  },
+  {
+    id: 'C32', category: 'Personalization', title: 'Usual destination: "take me home"',
+    savedPlaces: [HOME_SAVED, WORK_SAVED],
+    turns: [{ message: 'Take me home' }],
+    expected: 'The server resolves "home" from the user\'s saved places (Village Shopping Centre); only Home is passed to the model; the plan says the saved place was used',
+    script: [geo('home'), propose('mock-village-mall', [], null, 'Heading home.')],
+    checks: [is('proposed'), destIs('mock-village-mall'),
+      (r) => (r.usedSavedPlaces?.some((u) => u.label === 'Home') ? null : 'expected the plan to say it used the saved place "Home"')],
+  },
+  {
+    id: 'C33', category: 'Personalization', title: 'No saved "work" -> no guessing',
+    savedPlaces: [HOME_SAVED],
+    turns: [{ message: 'Take me to work' }],
+    expected: 'No saved place called "work": the agent asks for the address (or says so) and proposes no plan; it never guesses a workplace',
+    script: [geo('work'), clarify('I don\'t have a saved place called "work". What is the address?')],
+    checks: [oneOf('clarify', 'answer'), noPlan],
   },
   {
     id: 'C20', category: 'Constraints', title: 'Opening hours at arrival',

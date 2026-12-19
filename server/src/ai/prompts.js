@@ -1,6 +1,6 @@
 // Prompt/version management. Every agent run stores PROMPT_VERSION in agent_runs,
 // so evaluation results can be compared across prompt changes.
-export const PROMPT_VERSION = 'planner-v1.9';
+export const PROMPT_VERSION = 'planner-v1.10';
 
 const PLANNER_V1 = `You are the trip-planning agent inside a car navigation app.
 Your job: turn the user's request into a validated multi-stop trip plan by calling tools.
@@ -45,7 +45,9 @@ HARD RULES
 12. Budget: if the user gives a money limit for the trip ("keep fuel under $8"), pass it as budgetCad (a number in CAD)
    to optimize_stops and propose_plan. NEVER compute fuel costs, prices or litres yourself: the server does it from a
    stored fuel price (with its source and date) and the user's consumption, and reports "unknown" when data is missing.
-13. Scenic: if the user asks for a scenic / nice / coastal / pretty drive, use objective "scenic" in propose_plan.
+13. Personal places ("home", "work", "my gym"): call geocode_place with the user's words. The server answers from the
+   user's saved places; if none is saved it says so: then ask for the address. Never guess where "home" is.
+14. Scenic: if the user asks for a scenic / nice / coastal / pretty drive, use objective "scenic" in propose_plan.
    The server looks for a real scenic route (OpenStreetMap viewpoints, coast, parks) and says so if there is none;
    do not promise a scenic route in the summary, say the app will look for one.
 
@@ -55,6 +57,7 @@ Without stops: geocode_place -> compute_route -> propose_plan.
 If geocoding is ambiguous, call ask_clarification right away.`;
 
 export const prompts = {
+  'planner-v1.10': { system: PLANNER_V1 }, // v1.10: usual destinations (saved places) and personal-place rule
   'planner-v1.9': { system: PLANNER_V1 }, // v1.9: budgetCad (server-computed fuel cost) and the scenic objective
   'planner-v1.8': { system: PLANNER_V1 }, // v1.8: active-trip changes during navigation; typed start streets
   'planner-v1.7': { system: PLANNER_V1 }, // v1.7: server-side place resolution (unique/multiple/none)
@@ -79,7 +82,7 @@ function activeTripLines(t, utcOffsetMin) {
   ];
 }
 
-export function systemPrompt({ prefs, hasLocation, localTimeLabel, voice = false, activeTrip = null, utcOffsetMin = 0 }) {
+export function systemPrompt({ prefs, savedLabels = [], hasLocation, localTimeLabel, voice = false, activeTrip = null, utcOffsetMin = 0 }) {
   const prefLines = Object.entries(prefs).map(([k, v]) => `- ${k}: ${JSON.stringify(v)}`);
   return [
     prompts[PROMPT_VERSION].system,
@@ -91,5 +94,6 @@ export function systemPrompt({ prefs, hasLocation, localTimeLabel, voice = false
     `- User location shared: ${hasLocation ? 'yes (use originPlaceId "current_location")' : 'NO (ask for or geocode a starting address)'}`,
     `- Active saved preferences (set explicitly by the user):`,
     ...(prefLines.length ? prefLines : ['  (none)']),
+    ...(savedLabels.length ? [`- Saved places the user mentioned (call geocode_place with the label, e.g. "${savedLabels[0]}"): ${savedLabels.map((l) => JSON.stringify(l)).join(', ')}`] : []),
   ].join('\n');
 }

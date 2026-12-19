@@ -18,6 +18,7 @@ import { GeocodeBody, NearbyBody, RouteBody, CreateTripBody, IdParam, PrefParam,
 import * as trips from '../services/tripService.js';
 import { agentRouter, costInputs } from './agent.js';
 import { fuelPrices, estimateTripCost } from '../services/fuelPrices.js';
+import { createSavedPlaces } from '../services/savedPlaces.js';
 import { liveRouter } from './live.js';
 import { visionRouter } from './vision.js';
 import { voiceRouter } from './voice.js';
@@ -94,10 +95,16 @@ api.post('/places/nearby', mapsLimiter, validate({ body: NearbyBody }), wrap(asy
 }));
 
 api.post('/routes', mapsLimiter, validate({ body: RouteBody }), wrap(async (req, res) => {
-  const plan = await trips.planRoute(req.body);
-  // Deterministic fuel-cost estimate for the manual planner too (price with source and date, or unknown).
-  const { rows } = await query(`SELECT key, value FROM preferences WHERE user_id=$1 AND key IN ('fuel_type','fuel_consumption_l_per_100km')`, [req.user.id]);
+  const { rows } = await query(`SELECT key, value FROM preferences WHERE user_id=$1 AND key IN ('fuel_type','fuel_consumption_l_per_100km','avoid_tolls','avoid_highways')`, [req.user.id]);
   const prefs = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  // Saved routing preferences apply to manual routes too, and the response says which ones were applied.
+  const avoidTolls = req.body.avoidTolls || prefs.avoid_tolls === true, avoidHighways = prefs.avoid_highways === true;
+  const plan = await trips.planRoute({ ...req.body, avoidTolls, avoidHighways });
+  plan.appliedPreferences = [
+    ...(avoidTolls ? [{ key: 'avoid_tolls', label: 'Avoid tolls' }] : []),
+    ...(avoidHighways ? [{ key: 'avoid_highways', label: 'Avoid highways' }] : []),
+  ].map((p) => ({ ...p, applied: plan.route.source === 'provider', note: plan.route.source === 'provider' ? `requested from ${plan.route.provider}` : 'simulated maps cannot avoid road types' }));
+  // Deterministic fuel-cost estimate for the manual planner too (price with source and date, or unknown).
   const inputs = await costInputs(fuelPrices(), req.user.id, prefs, req.body.origin);
   res.json({ ...plan, cost: estimateTripCost({ distanceM: plan.route.distanceM, price: inputs.price, consumptionLPer100: inputs.consumptionLPer100 }) });
 }));
@@ -171,6 +178,30 @@ api.put('/preferences/:key', validate({ params: PrefParam, body: PrefBody }), wr
   );
   res.json({ preference: p });
 }));
+
+// Delete all long-term memory: preferences and usual destinations (session context is separate and expires on its own).
+api.delete('/preferences', wrap(async (req, res) => {
+  await query('DELETE FROM preferences WHERE user_id=$1', [req.user.id]);
+  await savedPlaces.removeAll(req.user.id);
+  res.status(204).end();
+}));
+
+// ---------- usual destinations (saved places, capability D) ----------
+const savedPlaces = createSavedPlaces();
+const SavedLabel = z.string().trim().min(1).max(40);
+api.get('/saved-places', wrap(async (req, res) => { res.json({ places: await savedPlaces.list(req.user.id) }); }));
+// Save a place the user picked from search results; the server re-verifies it with the maps provider.
+api.put('/saved-places', mapsLimiter, validate({ body: z.object({ label: SavedLabel, placeId: z.string().min(1).max(300), name: z.string().trim().min(2).max(200) }) }), wrap(async (req, res) => {
+  res.json({ place: await savedPlaces.save(req.user.id, req.body, maps) });
+}));
+api.patch('/saved-places/:id', validate({ params: IdParam, body: z.object({ label: SavedLabel }) }), wrap(async (req, res) => {
+  res.json({ place: await savedPlaces.rename(req.user.id, req.params.id, req.body.label) });
+}));
+api.delete('/saved-places/:id', validate({ params: IdParam }), wrap(async (req, res) => {
+  if (!(await savedPlaces.remove(req.user.id, req.params.id))) throw new AppError(404, 'NOT_FOUND', 'Saved place not found.');
+  res.status(204).end();
+}));
+api.delete('/saved-places', wrap(async (req, res) => { await savedPlaces.removeAll(req.user.id); res.status(204).end(); }));
 
 api.delete('/preferences/:key', validate({ params: PrefParam }), wrap(async (req, res) => {
   await query('DELETE FROM preferences WHERE user_id=$1 AND key=$2', [req.user.id, req.params.key]);

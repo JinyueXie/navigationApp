@@ -5,6 +5,7 @@ import { createMockAdapter } from '../src/adapters/maps/mock.js';
 import { PROMPT_VERSION } from '../src/ai/prompts.js';
 import fs from 'node:fs';
 import { indexFeatures } from '../src/services/scenic.js';
+import { mentionedIn } from '../src/services/savedPlaces.js';
 // The real OpenStreetMap scenic dataset (the same rows the database is seeded with).
 let scenicCache = null;
 function scenicIndex() {
@@ -49,6 +50,7 @@ export async function runCase(c, makeModel, { price = { in: 0, out: 0 } } = {}) 
         location: c.location === null ? undefined : (c.location ?? HERE),
         activeTrip: c.activeTrip,
         cost: c.cost,
+        savedPlaces: c.savedPlaces ? mentionedIn(turn.message ?? '', c.savedPlaces) : [],
         scenic: c.scenic === 'osm' ? scenicIndex() : undefined,
         utcOffsetMin: EVAL_OFFSET,
         now: () => EVAL_NOW,

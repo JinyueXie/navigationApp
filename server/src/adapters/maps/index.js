@@ -1,7 +1,7 @@
 // Maps adapter factory. The rest of the app only sees this interface:
 //   geocode(text, near?)                         -> Place[]
 //   searchNearby({category, near, radiusM, limit}) -> Place[]
-//   computeRoute({origin, destination, waypoints, departAt, avoidTolls}) -> Route
+//   computeRoute({origin, destination, waypoints, departAt, avoidTolls, avoidHighways}) -> Route
 // Place = { provider, placeId, name, address, lat, lng, types, description, accessibility, source }
 // Route = { provider, source, trafficAware, distanceM, durationS, polyline, legs[] }
 import { config } from '../../config/index.js';

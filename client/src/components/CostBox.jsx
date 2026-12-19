@@ -11,6 +11,9 @@ export function CostBox({ cost: initial, distanceM, budgetCad = null, near = nul
   const [error, setError] = useState(null);
   if (!cost) return null;
   const fuelType = cost.price?.fuelType ?? 'regular';
+  if (fuelType === 'electric') {
+    return <div className="cost"><strong>⚡ Charging cost not estimated</strong><div className="hint">Your preferred fuel is electric: the app has no verified charging prices, so it does not guess a cost{budgetCad != null ? ` and cannot check your $${budgetCad} budget` : ''}.</div></div>;
+  }
 
   async function save(e) {
     e.preventDefault();

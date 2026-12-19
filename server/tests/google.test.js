@@ -32,13 +32,13 @@ test('nearby search: includedTypes + circle; results sorted by distance', async 
 });
 
 test('routes: current location sent as coordinates, Google places by placeId; durations parsed', async () => {
-  const r = await g.computeRoute({ origin: here, destination: { placeId: 'g-avalon', provider: 'google', lat: 47.56, lng: -52.75 }, waypoints: [{ placeId: 'g-near', provider: 'google', lat: 1, lng: 1 }], avoidTolls: true });
+  const r = await g.computeRoute({ origin: here, destination: { placeId: 'g-avalon', provider: 'google', lat: 47.56, lng: -52.75 }, waypoints: [{ placeId: 'g-near', provider: 'google', lat: 1, lng: 1 }], avoidTolls: true, avoidHighways: true });
   const c = calls.at(-1);
   expect(c.url).toBe('https://routes.googleapis.com/directions/v2:computeRoutes');
   expect(c.body.origin).toEqual({ location: { latLng: { latitude: 47.575, longitude: -52.73 } } });
   expect(c.body.destination).toEqual({ placeId: 'g-avalon' });
   expect(c.body.intermediates).toEqual([{ placeId: 'g-near' }]);
-  expect(c.body).toMatchObject({ travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE', routeModifiers: { avoidTolls: true } });
+  expect(c.body).toMatchObject({ travelMode: 'DRIVE', routingPreference: 'TRAFFIC_AWARE', routeModifiers: { avoidTolls: true, avoidHighways: true } });
   expect(r).toMatchObject({ provider: 'google', source: 'provider', trafficAware: true, distanceM: 6123, durationS: 754, staticDurationS: 690 });
   expect(r.legs).toEqual([{ distanceM: 2500, durationS: 300 }, { distanceM: 3623, durationS: 454 }]);
 });

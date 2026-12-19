@@ -70,7 +70,7 @@ export function createGoogleAdapter({ apiKey }) {
         .sort((a, b) => a.distanceM - b.distanceM);
     },
 
-    async computeRoute({ origin, destination, waypoints = [], departAt, avoidTolls = false }) {
+    async computeRoute({ origin, destination, waypoints = [], departAt, avoidTolls = false, avoidHighways = false }) {
       // Use Google's placeId only for Google places; everything else (current location, typed points) by coordinates.
       const wp = (p) => (p.placeId && p.provider === 'google' ? { placeId: p.placeId } : { location: { latLng: { latitude: p.lat, longitude: p.lng } } });
       const body = {
@@ -79,7 +79,7 @@ export function createGoogleAdapter({ apiKey }) {
         intermediates: waypoints.map(wp),
         travelMode: 'DRIVE',
         routingPreference: 'TRAFFIC_AWARE',
-        routeModifiers: { avoidTolls },
+        routeModifiers: { avoidTolls, avoidHighways },
         units: 'METRIC',
       };
       if (departAt && new Date(departAt) > new Date()) body.departureTime = new Date(departAt).toISOString();

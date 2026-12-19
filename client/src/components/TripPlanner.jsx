@@ -144,7 +144,12 @@ export function TripPlanner({ geo, simulated }) {
           {destination ? (
             <div className="chosen"><span>{destination.label}</span><SourceBadge source={destination.source} />
               <button className="link" onClick={() => setDestination(null)}>Change</button></div>
-          ) : <PlaceSearch label="Destination" near={origin ?? geo.position} onSelect={setDestination} placeholder="e.g. Avalon Mall" />}
+          ) : (
+            <>
+              <PlaceSearch label="Destination" near={origin ?? geo.position} onSelect={setDestination} placeholder="e.g. Avalon Mall" />
+              <SavedPlaceChips onPick={setDestination} />
+            </>
+          )}
         </section>
 
         <section>
@@ -167,6 +172,9 @@ export function TripPlanner({ geo, simulated }) {
             {plan.feasibility.feasible === true && <p className="ok">✓ {plan.feasibility.reason}</p>}
             {plan.feasibility.feasible === false && <p className="error">✗ {plan.feasibility.reason}</p>}
             <p className="hint">
+              {plan.appliedPreferences?.length > 0 && (
+                <span className="applied-prefs">Your saved preferences: {plan.appliedPreferences.map((p) => `${p.label} (${p.applied ? 'applied' : `not applied: ${p.note}`})`).join(', ')}<br /></span>
+              )}
               Route source: <SourceBadge source={plan.route.source} />
               {!plan.route.trafficAware && ' · no live traffic'}
             </p>
@@ -196,4 +204,27 @@ function todayAt(hhmm) {
   const d = new Date(); d.setHours(h, m, 0, 0);
   if (d < new Date()) d.setDate(d.getDate() + 1);
   return d.toISOString();
+}
+
+/** Usual destinations as one-tap buttons (saved by the user in Preferences). */
+function SavedPlaceChips({ onPick }) {
+  const [places, setPlaces] = useState([]);
+  useEffect(() => {
+    const load = () => api('/saved-places').then((d) => setPlaces(d.places)).catch(() => setPlaces([]));
+    load();
+    window.addEventListener('saved-places-changed', load);
+    return () => window.removeEventListener('saved-places-changed', load);
+  }, []);
+  if (!places.length) return null;
+  return (
+    <div className="chips" aria-label="Saved places">
+      <span className="hint">Saved:</span>
+      {places.map((s) => (
+        <button key={s.id} type="button" className="chip" title={s.place.name}
+                onClick={() => onPick({ placeId: s.place.placeId, label: s.place.name, address: s.place.address, lat: s.place.lat, lng: s.place.lng, source: s.place.source })}>
+          {s.label}
+        </button>
+      ))}
+    </div>
+  );
 }

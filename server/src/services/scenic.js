@@ -112,7 +112,7 @@ function insertVia(origin, stops, dest, via) {
  * Try to find a real scenic route. Never throws for "no alternative"; provider errors on single options are skipped.
  * @returns {{ available, reason?, route?, waypoints?, via?, fastest, chosen?, tried, attribution }}
  */
-export async function planScenic({ index, maps, origin, dest, waypoints, fastestRoute, maxExtraMin = 15, avoidTolls = false }) {
+export async function planScenic({ index, maps, origin, dest, waypoints, fastestRoute, maxExtraMin = 15, avoidTolls = false, avoidHighways = false }) {
   if (!index) return { available: false, reason: 'Scenic data is not loaded (run the scenic import). Showing the fastest route.', tried: 0, attribution: ATTRIBUTION };
   const fastest = scoreRoute(index, fastestRoute.polyline);
   const candidates = viaCandidates(index, fastestRoute.polyline);
@@ -121,7 +121,7 @@ export async function planScenic({ index, maps, origin, dest, waypoints, fastest
   const tried = await Promise.allSettled(candidates.map(async (c) => {
     const via = { placeId: `osm:${c.osmRef}`, name: c.name, lat: c.lat, lng: c.lng, source: 'provider', provider: 'openstreetmap', types: [], category: 'scenic_via', dwellMin: 0, priority: 'prefer', scenicKind: c.kind };
     const list = insertVia(origin, waypoints, dest, via);
-    const route = await maps.computeRoute({ origin, destination: dest, waypoints: list, avoidTolls });
+    const route = await maps.computeRoute({ origin, destination: dest, waypoints: list, avoidTolls, avoidHighways });
     if (!Number.isFinite(route?.durationS) || typeof route?.polyline !== 'string') throw new Error('bad route');
     return { via, list, route, score: scoreRoute(index, route.polyline), extraMin: (route.durationS - fastestRoute.durationS) / 60 };
   }));

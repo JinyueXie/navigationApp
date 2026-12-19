@@ -266,3 +266,12 @@ tr.selected { background: var(--accent-soft); }
 .scenic { margin: 10px 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
 .scenic.ok-box { border-color: #99f6e4; background: #f0fdfa; }
 .road-feed { margin-top: 6px; }
+
+/* Usual destinations */
+.usual { margin-top: 18px; }
+.usual table td { vertical-align: middle; }
+.usual-add { margin-top: 8px; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.chip { padding: 3px 10px; border-radius: 999px; font-size: 13px; }
+.pref-num input { width: 90px; }
+.applied-prefs { display: inline-block; margin-bottom: 2px; }

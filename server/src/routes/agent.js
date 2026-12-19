@@ -1,6 +1,7 @@
 // AI planner endpoints.
 //   POST /api/agent/plan     user text (or a tapped option) -> clarify | proposed | fallback
 //   POST /api/agent/confirm  user presses Confirm -> trip is saved (the ONLY way the agent's plan is saved)
+import { createSavedPlaces, mentionedIn } from '../services/savedPlaces.js';
 import { Router } from 'express';
 import { limit } from '../middleware/rateLimits.js';
 import { z } from 'zod';
@@ -47,6 +48,8 @@ export async function costInputs(fuel, userId, prefs, near) {
   return { price, consumptionLPer100: Number(prefs.fuel_consumption_l_per_100km) > 0 ? Number(prefs.fuel_consumption_l_per_100km) : null };
 }
 
+const savedPlacesStore = createSavedPlaces();
+
 export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicData = defaultScenic } = {}) {
   const r = Router();
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -65,10 +68,13 @@ export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicD
   }).refine((b) => b.message.length >= 2 || b.selectedPlaceId, { message: 'Type a request (at least 2 characters)' }) }),
   wrap(async (req, res) => {
     const prefs = await loadPrefs(req.user.id);
+    // Usual destinations: only the ones this message mentions are passed on (relevant-only memory).
+    const savedPlaces = mentionedIn(req.body.message, await savedPlacesStore.list(req.user.id));
     const result = await runAgent({
       model, maps,
       user: req.user,
       prefs,
+      savedPlaces,
       cost: await costInputs(fuel, req.user.id, prefs, req.body.location ?? null),
       scenic: await scenicData().catch(() => null),
       message: req.body.message,
@@ -98,7 +104,7 @@ export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicD
       objective: p.objective,
       originalRequest: p.originalRequest?.slice(0, 1000),
       title: `To ${p.destination.name}`,
-      avoidTolls: false,
+      avoidTolls: (await loadPrefs(req.user.id)).avoid_tolls === true,
       utcOffsetMin: 0,
     };
     // A change made while navigating becomes a new revision of that trip; otherwise a new trip is saved.

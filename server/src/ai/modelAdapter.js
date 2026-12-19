@@ -108,6 +108,13 @@ export function createE2EModel() {
       return { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: dest, arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest',
         stops: [{ placeId: gas, dwellMin: null, priority: 'must' }, { placeId: pharmacy, dwellMin: null, priority: 'must' }], summary: 'Added a pharmacy after the gas station.' } };
     }
+    // Usual destination: the server resolves "home" from the user's saved places (or says none is saved).
+    if (/^take me home$/i.test(user.trim())) {
+      if (tools.length === 0) return { tool: 'geocode_place', args: { query: 'home' } };
+      const g = JSON.parse(tools.at(-1).content);
+      if (!g.selectedPlaceId) return { tool: 'ask_clarification', args: { question: 'I don\'t know where home is. What is the address?', optionPlaceIds: [] } };
+      return { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: g.selectedPlaceId, stops: [], arriveByLocalTime: null, maxDetourMin: null, budgetCad: null, objective: 'fastest', summary: 'Heading home.' } };
+    }
     const picked = user.match(/^I choose .+ \(placeId ([^)\s]+)\)/);
     if (picked) {
       const dest = picked[1];

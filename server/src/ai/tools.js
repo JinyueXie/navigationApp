@@ -8,6 +8,7 @@
 //    (re-validated server-side; never trust the model's arguments).
 //  * Only tools in this registry exist. There is no SQL tool, no URL fetch, no messaging.
 //  * Text from providers (place descriptions) is wrapped in <untrusted_data> tags.
+import { savedForQuery } from '../services/savedPlaces.js';
 import { z } from 'zod';
 import { ALLOWED_CATEGORIES } from '../adapters/maps/index.js';
 import { checkFeasibility } from '../services/planning.js';
@@ -65,6 +66,12 @@ function categoryOf(place) {
   return ALLOWED_CATEGORIES.find((c) => place.types?.includes(c)) ?? null;
 }
 
+/** Routing options from the user's saved preferences (applied by the maps provider when it supports them). */
+export const routeOpts = (prefs = {}) => ({ avoidTolls: prefs.avoid_tolls === true, avoidHighways: prefs.avoid_highways === true });
+
+// "home", "work", "my gym": a personal place only the user's saved places can answer (never geocoded or guessed).
+const PERSONAL = /^(my|our)\s|^(home|work|office|house|apartment|flat|place)$/i;
+
 function publicPlace(p, extra = {}) {
   // What the model is allowed to see: no coordinates.
   return {
@@ -107,7 +114,7 @@ export async function routeFor(ctx, { originPlaceId = 'current_location', destin
   });
   const arriveBy = arriveByLocalTime ? localTimeToIso(arriveByLocalTime, ctx.utcOffsetMin, ctx.now()) : undefined;
   const route = await ctx.maps.computeRoute({
-    origin, destination: dest, waypoints: wps, avoidTolls: ctx.prefs.avoid_tolls === true,
+    origin, destination: dest, waypoints: wps, ...routeOpts(ctx.prefs),
   });
   if (!ProviderRoute.safeParse(route).success) throw new MalformedProviderData('routing');
   const feasibility = checkFeasibility({ driveS: route.durationS, dwellMinutes: wps.map((w) => w.dwellMin), arriveBy, now: ctx.now() });
@@ -137,6 +144,23 @@ export const tools = {
     },
     schema: z.object({ query: z.string().trim().min(2).max(200) }),
     async run({ query }, ctx) {
+      // Usual destinations (capability D): a saved label ("home", "my work") resolves to the user's own verified place.
+      const saved = savedForQuery(query, ctx.savedPlaces ?? []);
+      if (saved) {
+        const p = { ...saved.place, types: [], savedLabel: saved.label };
+        ctx.places.set(p.placeId, p);
+        ctx.lastAmbiguous = null;
+        return {
+          candidates: [publicPlace(p, { savedPlace: saved.label })], count: 1, resolution: 'unique', selectedPlaceId: p.placeId, ambiguous: false,
+          note: `The user's saved place "${saved.label}". Use selectedPlaceId.`,
+        };
+      }
+      if (PERSONAL.test(query.trim())) {
+        return {
+          candidates: [], count: 0, resolution: 'none', selectedPlaceId: null, ambiguous: false,
+          note: `The user has no saved place called "${query}". Do not guess or search for it: ask for the address, or tell them they can save it under Preferences > Usual destinations.`,
+        };
+      }
       // Deterministic place resolution (dedupe, merge, group, decide) - the model does not decide this.
       const r = resolvePlaces(validPlaces(await ctx.maps.geocode(query, ctx.places.get('current_location'))), query);
       const found = r.candidates;
@@ -291,7 +315,7 @@ export const tools = {
       const arriveBy = args.arriveByLocalTime ? localTimeToIso(args.arriveByLocalTime, ctx.utcOffsetMin, ctx.now()) : undefined;
 
       const exact = async (list) => {
-        const route = await ctx.maps.computeRoute({ origin, destination: dest, waypoints: list, avoidTolls: ctx.prefs.avoid_tolls === true });
+        const route = await ctx.maps.computeRoute({ origin, destination: dest, waypoints: list, ...routeOpts(ctx.prefs) });
         if (!ProviderRoute.safeParse(route).success) throw new MalformedProviderData('routing');
         return { route, feasibility: checkFeasibility({ driveS: route.durationS, dwellMinutes: list.map((w) => w.dwellMin), arriveBy, now: ctx.now() }) };
       };

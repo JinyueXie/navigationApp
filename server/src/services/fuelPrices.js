@@ -65,6 +65,7 @@ export function createFuelPriceService({ query = dbQuery, provider = createStatC
         return { status: 'known', fuelType, centsPerLitre: Number(mine.cents_per_litre), source: 'user', verified: false,
           sourceLabel: 'Entered by you (unverified)', period: dateOnly(mine.period), asOf: new Date(mine.fetched_at).toISOString(), region: null, sourceUrl: null };
       }
+      if (fuelType === 'electric') return unknown(fuelType, 'Electric vehicle: no verified charging prices, so the charging cost is not estimated.');
       if (!STATCAN_FUELS.includes(fuelType)) return unknown(fuelType, `No published price for ${fuelType}. Enter the price you pay.`);
       if (near && haversine(near, ST_JOHNS) / 1000 > PRICE_REGION_RADIUS_KM) {
         return unknown(fuelType, `The published average is for ${region}; this trip is elsewhere. Enter the local price.`);
