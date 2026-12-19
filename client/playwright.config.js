@@ -37,6 +37,7 @@ export default defineConfig({
         NODE_ENV: 'development',          // dev-login is only available outside production
         MAPS_PROVIDER: 'mock',
         AI_PROVIDER: 'e2e-scripted',
+        WEATHER_PROVIDER: 'off',          // deterministic: no live weather calls (covered by unit tests with mocked fetch)
         OPENAI_API_KEY: '',
         GOOGLE_MAPS_API_KEY: '',
         CORS_ORIGIN: `http://localhost:${WEB_PORT}`,

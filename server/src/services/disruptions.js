@@ -1,7 +1,10 @@
 // Disruption intelligence (capability F).
-// Event feed adapter: SIMULATED events (for demos/tests) and USER-reported events are stored in memory per
-// user and always carry their source. (No verified incident feed is connected; Google Routes' traffic-aware
-// durations are the only verified "live" signal, and they are labelled as provider data.)
+// Three kinds of events, always labelled with their source:
+//   - provider  (verified)   REAL weather alerts / hazardous conditions from Environment Canada and Open-Meteo
+//                            (services/weather.js). Area-wide: no bypass avoids them; they add an estimated delay.
+//   - simulated (unverified) demo road closures / congestion placed on the route, stored here per user
+//   - user      (unverified) things the user reported (e.g. a road-closure notice from a photo), stored here
+// No verified road-incident feed is connected; Google Routes' traffic-aware durations are the other live signal.
 import crypto from 'node:crypto';
 import { decodePolyline, encodePolyline } from '../lib/geo.js';
 import { progressOnRoute } from './navigation.js';
@@ -55,15 +58,25 @@ function pointAlong(line, targetM) {
   return line.at(-1);
 }
 
-/** Events that touch the REMAINING part of the route (ahead of the user). */
-export function eventsAhead(userId, { position, polyline }) {
+/**
+ * Events that affect the REMAINING part of the route: point events ahead of the user, plus area-wide
+ * provider weather events (their delay = share of the remaining driving time, capped in total).
+ */
+export function eventsAhead(userId, { position, polyline, remainingDriveS = 0, providerEvents = [] }) {
   const line = decodePolyline(polyline);
   const here = progressOnRoute(position, line).alongM;
-  return listEvents(userId).filter((e) => {
+  const points = listEvents(userId).filter((e) => {
     const p = progressOnRoute(e.location, line);
     return p.distanceToRouteM <= e.radiusM && p.alongM > here + 20;
   });
+  let budget = MAX_AREA_FACTOR;
+  const area = providerEvents.filter((e) => e.area).map((e) => {
+    const f = Math.min(e.delayFactor ?? 0, budget); budget -= f;
+    return { ...e, delayS: Math.round(remainingDriveS * f) };
+  });
+  return [...points, ...area];
 }
+const MAX_AREA_FACTOR = 0.4;
 
 /** Two candidate via-points beside the event, perpendicular to the route direction there. */
 function bypassPoints(line, event) {
@@ -84,6 +97,7 @@ function bypassPoints(line, event) {
  * @returns {{ event, current:{blocked, durationS}, alternative:{route, durationS, avoids}|null, impactMin, recommendation, evidence }}
  */
 export async function evaluateDisruption({ event, position, destination, waypoints, polyline, routeDurationS, remainingDriveS, maps }) {
+  if (event.area) return evaluateArea(event, remainingDriveS);
   const line = decodePolyline(polyline);
   const currentS = event.blocking ? Infinity : remainingDriveS + event.delayS;
 
@@ -98,10 +112,8 @@ export async function evaluateDisruption({ event, position, destination, waypoin
     } catch { /* try the other side */ }
   }
 
-  const evidence = {
-    source: event.source, verified: event.verified, reportedAt: event.reportedAt, note: event.note,
-    sourceLabel: event.source === 'provider' ? 'Verified provider data' : event.source === 'user' ? 'Reported by you (unverified)' : 'Simulated event (demo data)',
-  };
+  const evidence = evidenceOf(event);
+
   if (!best) {
     return { event, current: { blocked: event.blocking, durationS: Number.isFinite(currentS) ? currentS : null }, alternative: null, impactMin: event.blocking ? null : Math.round(event.delayS / 60), evidence,
       recommendation: event.blocking ? 'No clear bypass found. Consider a different destination or wait.' : 'Keep the current route; no faster bypass found.' };
@@ -118,6 +130,27 @@ export async function evaluateDisruption({ event, position, destination, waypoin
       ? (event.blocking ? `Reroute: the current route is blocked. The bypass adds about ${Math.max(0, Math.round((best.durationS - remainingDriveS) / 60))} min.` : `Reroute: saves about ${Math.abs(deltaMin)} min.`)
       : `Keep the current route: the bypass is about ${deltaMin} min slower.`,
     reroute,
+  };
+}
+
+/** Where an event came from, for the UI. Verified only when it comes from a provider. */
+export function evidenceOf(event) {
+  return {
+    source: event.source, verified: event.verified, reportedAt: event.reportedAt, note: event.note,
+    provider: event.provider ?? null, providerUrl: event.providerUrl ?? null, expiresAt: event.expiresAt ?? null,
+    sourceLabel: event.source === 'provider' ? `${event.provider ?? 'Provider'} (verified provider data)` : event.source === 'user' ? 'Reported by you (unverified)' : 'Simulated event (demo data)',
+  };
+}
+
+/** Area-wide weather: no detour avoids it, so the honest advice is extra time, not a reroute. */
+function evaluateArea(event, remainingDriveS) {
+  const delayS = Math.round(remainingDriveS * (event.delayFactor ?? 0));
+  return {
+    event, current: { blocked: false, durationS: Math.round(remainingDriveS + delayS) }, alternative: null,
+    impactMin: Math.round(delayS / 60), evidence: evidenceOf(event), reroute: false, advisory: true,
+    recommendation: delayS > 0
+      ? `No reroute avoids an area-wide weather alert. Allow about ${Math.max(1, Math.round(delayS / 60))} extra min (estimate) and drive to the conditions.`
+      : 'Weather advisory for this area. No change to the route is needed; drive to the conditions.',
   };
 }
 

@@ -8,13 +8,30 @@ import { notFound } from '../lib/errors.js';
 import { navigationUpdate } from '../services/navigation.js';
 import { predictRange, modelTable, MODEL_LABEL } from '../services/etaModel.js';
 import { simulateAhead, addEvent, listEvents, clearEvents, eventsAhead, evaluateDisruption, EVENT_TYPES } from '../services/disruptions.js';
+import { createWeatherService } from '../services/weather.js';
+import { config } from '../config/index.js';
+
+const defaultWeather = createWeatherService({ enabled: config.WEATHER_PROVIDER === 'live' });
+/** Compact weather status for the navigation panel. */
+const weatherSummary = (w) => ({
+  status: w.status, fetchedAt: w.fetchedAt, sources: w.sources, errors: w.errors,
+  conditions: w.conditions, hazards: w.hazards,
+  alerts: w.alerts.map(({ type, name, area, colour, issuedAt, expiresAt }) => ({ type, name, area, colour, issuedAt, expiresAt })),
+});
 
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const Polyline = z.string().min(2).max(50_000);
 const EventType = z.enum(Object.keys(EVENT_TYPES));
 
-export function liveRouter() {
+export function liveRouter({ weather = defaultWeather } = {}) {
   const r = Router();
+
+  // Live weather and official alerts near a point (real provider data, labelled; never throws).
+  r.get('/weather', validate({ query: z.object({ lat: z.coerce.number().min(-90).max(90), lng: z.coerce.number().min(-180).max(180) }) }),
+    wrap(async (req, res) => {
+      const w = await weather.report(req.query);
+      res.json({ ...weatherSummary(w), alerts: w.alerts, events: w.events });
+    }));
 
   r.post('/navigation/update', validate({ body: z.object({
     position: LatLng,
@@ -28,17 +45,21 @@ export function liveRouter() {
     elapsedS: z.number().int().min(0).max(7 * 24 * 3600).optional(),
     utcOffsetMin: z.number().int().min(-840).max(840).default(0),
     arriveBy: z.string().datetime({ offset: true }).optional(),
-  }) }), (req, res) => {
+  }) }), wrap(async (req, res) => {
     const b = req.body;
     const u = navigationUpdate(b);
-    const ahead = eventsAhead(req.user.id, { position: b.position, polyline: b.polyline });
+    const w = await weather.report(b.position);
+    const ahead = eventsAhead(req.user.id, { position: b.position, polyline: b.polyline, remainingDriveS: u.remainingDriveS, providerEvents: w.events });
     const etaRange = predictRange({
       remainingDriveS: u.remainingDriveS, dwellS: b.remainingDwellS, staticDurationS: b.staticDurationS, routeDurationS: b.routeDurationS,
       trafficAware: b.trafficAware, elapsedS: b.elapsedS, plannedElapsedS: b.routeDurationS - u.remainingDriveS,
       disruptionDelayS: ahead.reduce((s, e) => s + (e.blocking ? 0 : e.delayS), 0), now: new Date(), utcOffsetMin: b.utcOffsetMin, arriveBy: b.arriveBy,
     });
-    res.json({ ...u, etaRange, disruptionsAhead: ahead.map(({ id, type, title, blocking, source, verified, reportedAt }) => ({ id, type, title, blocking, source, verified, reportedAt })) });
-  });
+    res.json({
+      ...u, etaRange, weather: weatherSummary(w),
+      disruptionsAhead: ahead.map(({ id, type, title, blocking, area, delayS, source, verified, provider, note, reportedAt }) => ({ id, type, title, blocking, area: Boolean(area), delayS, source, verified, provider: provider ?? null, note, reportedAt })),
+    });
+  }));
 
   r.get('/eta/model', (_req, res) => res.json({ model: MODEL_LABEL, table: modelTable() }));
 
@@ -61,7 +82,7 @@ export function liveRouter() {
       utcOffsetMin: z.number().int().min(-840).max(840).default(0),
     }),
   }), wrap(async (req, res) => {
-    const event = listEvents(req.user.id).find((e) => e.id === req.params.id);
+    const event = [...listEvents(req.user.id), ...weather.recentEvents()].find((e) => e.id === req.params.id);
     if (!event) throw notFound('Disruption not found or expired');
     const ev = await evaluateDisruption({ event, maps, ...req.body });
     if (ev.alternative) {

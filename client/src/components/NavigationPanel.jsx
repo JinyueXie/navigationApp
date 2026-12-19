@@ -82,8 +82,11 @@ export function NavigationPanel({ active, onView, onExit }) {
   }
 
   async function evaluate(event, position, still, u) {
-    log(`${event.title} ahead (${event.source === 'simulated' ? 'simulated' : event.source}) — evaluating alternatives…`);
-    const pause = s.current.mode === 'sim';
+    log(event.area
+      ? `${event.title} for this area (${event.provider ?? 'provider'}, verified)`
+      : `${event.title} ahead (${event.source === 'simulated' ? 'simulated' : event.source}) — evaluating alternatives…`);
+    // Hold the simulated car only when there is a route decision to make (not for area-wide weather advisories).
+    const pause = s.current.mode === 'sim' && !event.area;
     if (pause) s.current.rerouting = true; // hold the simulated car while the user decides
     try {
       const ev = await api(`/disruptions/${event.id}/evaluate`, { method: 'POST', body: {
@@ -91,7 +94,7 @@ export function NavigationPanel({ active, onView, onExit }) {
         routeDurationS: s.current.route.durationS, remainingDriveS: u.remainingDriveS, remainingDwellS: u.remainingDwellS, utcOffsetMin: offset,
       } });
       setAlert({ ...ev, position, still });
-      s.current.hazards = [...(s.current.hazards ?? []), ev.event];
+      if (!event.area) s.current.hazards = [...(s.current.hazards ?? []), ev.event];
       onView({ polyline: s.current.route.polyline, me: position, hazards: s.current.hazards });
     } catch (e) { log(`Could not evaluate: ${e.message}`); if (pause) s.current.rerouting = false; }
   }
@@ -171,13 +174,17 @@ export function NavigationPanel({ active, onView, onExit }) {
 
       {alert && (
         <div className="disruption" role="alert">
-          <strong>⚠ {alert.event.title} ahead</strong>
+          <strong>⚠ {alert.event.title}{alert.advisory ? '' : ' ahead'}</strong>
+          {alert.event.note && <div className="hint">{alert.event.note}</div>}
           <div>{alert.recommendation}</div>
           {alert.alternative && <div className="hint">Bypass: {fmtDuration(alert.alternative.durationS)} to go{alert.alternative.etaRange ? `, arriving ${fmtTime(alert.alternative.etaRange.earliest)}–${fmtTime(alert.alternative.etaRange.latest)}` : ''}</div>}
-          <div className="hint">Source: <span className={`badge badge-${alert.evidence.source === 'provider' ? 'provider' : alert.evidence.source === 'user' ? 'user' : 'simulated'}`}>{alert.evidence.sourceLabel}</span> · reported {new Date(alert.evidence.reportedAt).toLocaleTimeString()}</div>
+          <div className="hint">Source: <span className={`badge badge-${alert.evidence.source === 'provider' ? 'provider' : alert.evidence.source === 'user' ? 'user' : 'simulated'}`}>{alert.evidence.sourceLabel}</span>
+            {' · '}{alert.evidence.source === 'provider' ? 'issued' : 'reported'} {new Date(alert.evidence.reportedAt).toLocaleString()}
+            {alert.evidence.expiresAt && <> · until {new Date(alert.evidence.expiresAt).toLocaleString()}</>}
+            {alert.evidence.providerUrl && <> · <a href={alert.evidence.providerUrl} target="_blank" rel="noreferrer">{new URL(alert.evidence.providerUrl).host}</a></>}</div>
           <div className="row">
             {alert.alternative && <button className="primary" onClick={() => decide(true)}>Reroute</button>}
-            <button onClick={() => decide(false)}>Keep current route</button>
+            {alert.advisory ? <button onClick={() => { setAlert(null); log('Weather advisory noted'); }}>OK</button> : <button onClick={() => decide(false)}>Keep current route</button>}
           </div>
         </div>
       )}
@@ -189,6 +196,7 @@ export function NavigationPanel({ active, onView, onExit }) {
           {status.remainingDwellS > 0 && <div className="hint">incl. {Math.round(status.remainingDwellS / 60)} min at {remaining.length} remaining stop(s)</div>}
           <div className="hint">{status.offRoute ? `⚠ ${status.distanceToRouteM} m off route (limit ${status.thresholdM} m)` : `On route (${status.distanceToRouteM} m)`}</div>
           <EtaRange range={status.etaRange} />
+          <WeatherLine weather={status.weather} />
         </div>
       ) : <p className="hint">Next: {remaining[0]?.label ?? destination.label}. Start a drive to see live progress.</p>}
 
@@ -210,5 +218,23 @@ export function NavigationPanel({ active, onView, onExit }) {
       <p className="hint safety">For safety, set up your trip before driving. Don't use the app while driving.</p>
       {events.length > 0 && <ul className="nav-log">{events.map((e, i) => <li key={i}><span>{e.t}</span> {e.msg}</li>)}</ul>}
     </section>
+  );
+}
+
+/** Live weather near the car: real provider data (Open-Meteo, Environment Canada), labelled; or why it is missing. */
+function WeatherLine({ weather: w }) {
+  if (!w || w.status === 'off') return null;
+  if (w.status === 'unavailable') return <p className="hint">Live weather unavailable right now (offline or provider down). Simulated and reported events still work.</p>;
+  const c = w.conditions;
+  return (
+    <div className="weather hint">
+      {c && <div>Weather: {Math.round(c.temperatureC)} °C, {c.description}{c.gustKmh != null ? `, gusts ${Math.round(c.gustKmh)} km/h` : ''}
+        {w.hazards?.reasons?.length > 0 && <strong> · {w.hazards.reasons.join(', ')}</strong>} <span className="badge badge-provider">Open-Meteo · verified</span></div>}
+      {w.alerts?.filter((a) => a.type !== 'statement').map((a) => (
+        <div key={`${a.type}-${a.name}`}>⚠ {a.name} {a.type}{a.area ? ` — ${a.area}` : ''} <span className="badge badge-provider">Environment Canada · verified</span></div>
+      ))}
+      {w.alerts?.some((a) => a.type === 'statement') && <div>ℹ {w.alerts.filter((a) => a.type === 'statement').map((a) => `${a.name} statement`).join(', ')} <span className="badge badge-provider">Environment Canada</span></div>}
+      {w.status === 'partial' && <div>Some weather data is unavailable: {w.errors.join('; ')}</div>}
+    </div>
   );
 }

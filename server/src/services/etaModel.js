@@ -105,7 +105,7 @@ export function predictRange({ remainingDriveS, dwellS = 0, staticDurationS, rou
   const spreadMin = Math.round((remainingDriveS * centre * (highF - lowF)) / 60);
   drivers.push({ driver: `Time of day (${b.label})`, impactMin: spreadMin, detail: `Trips at this hour typically vary by about ±${Math.max(1, Math.round(spreadMin / 2))} min` });
   if (dwellS > 0) drivers.push({ driver: 'Time at stops', impactMin: Math.round((dwellS * 0.6) / 60), detail: `Stops may take ±30% of the planned ${Math.round(dwellS / 60)} min` });
-  if (disruptionDelayS > 0) drivers.push({ driver: 'Disruption', impactMin: Math.round(disruptionDelayS / 60), detail: `Reported disruption adds about ${Math.round(disruptionDelayS / 60)} min` });
+  if (disruptionDelayS > 0) drivers.push({ driver: 'Disruption', impactMin: Math.round(disruptionDelayS / 60), detail: `Disruptions and weather ahead add about ${Math.round(disruptionDelayS / 60)} min (estimate)` });
 
   const p50S = remainingDriveS * centre + dwellS + disruptionDelayS;
   const p10S = remainingDriveS * centre * lowF + dwellS * 0.7 + disruptionDelayS * 0.5;
