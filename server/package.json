@@ -16,7 +16,8 @@
     "maps:check": "node --env-file=.env scripts/maps-check.mjs",
     "eta:dataset": "node scripts/eta-dataset.mjs",
     "vision:smoke": "node --env-file=.env scripts/vision-smoke.mjs",
-    "admin:grant": "node --env-file=.env scripts/admin-grant.mjs"
+    "admin:grant": "node --env-file=.env scripts/admin-grant.mjs",
+    "scenic:build": "node scripts/scenic-build.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",
