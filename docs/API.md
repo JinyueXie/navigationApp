@@ -57,13 +57,13 @@ Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIR
 | GET | `/admin/security-events?userId=&type=` | Admin: security audit log |
 | POST | `/places/geocode` | Resolve text to verified navigation targets + a `resolution` decision (`unique` / `multiple` / `none`) |
 | POST | `/places/nearby` | Category search (allow-listed categories) near a point |
-| POST | `/routes` | Compute a multi-stop route + deadline feasibility (no save), plus `cost` (fuel estimate, see below) |
+| POST | `/routes` | Compute a multi-stop route + deadline feasibility (no save), plus `cost` (fuel estimate, see below) and `appliedPreferences` |
 | GET | `/fuel-prices` | `?fuelType=&lat=&lng=` → `{price}`: your own price (≤ 14 days, `source:"user"`, unverified), else the Statistics Canada monthly average for St. John's (`source:"statcan"`, verified, with `period`, `asOf` release date, `sourceRef` vector, `sourceUrl`), else `{status:"unknown", reason}` |
 | PUT | `/fuel-prices` | `{fuelType, centsPerLitre (50–500)}` → store the price you pay (used only for you) |
 | DELETE | `/fuel-prices` | Remove your own prices |
 | POST | `/cost-estimate` | `{distanceM, budgetCad?, near?}` → `{cost}` recomputed with your current price and consumption |
 | GET | `/road-events` | Real road closures / roadwork from 511 NL (keyless Open511 OGC API, or the keyed API when `NL511_API_KEY` is set): `{status: live / cached / unavailable / off, provider, providerUrl, fetchedAt, events}` (`off` = disabled with `ROAD_EVENTS_PROVIDER=off`) |
-| POST | `/agent/plan` | AI planner: `{message, conversationId?, selectedPlaceId?, location?, utcOffsetMin, inputMode?, activeTrip?}` → `clarify` / `proposed` / `fallback`. A proposal includes `cost` (fuel estimate and budget check) and, for `objective:"scenic"`, `scenic` (`available`, `via`, `sharePct` vs `fastestSharePct`, `extraMin`, `passes`, OSM attribution, or the reason there is none). `activeTrip: {tripId, remainingPlaceIds?}` while navigating a saved trip: the server loads it (404 if not yours) and the proposal carries `revisesTripId` |
+| POST | `/agent/plan` | AI planner: `{message, conversationId?, selectedPlaceId?, location?, utcOffsetMin, inputMode?, activeTrip?}` → `clarify` / `proposed` / `fallback`. A proposal includes `usedSavedPlaces` (usual destinations it used), `cost` (fuel estimate and budget check) and, for `objective:"scenic"`, `scenic` (`available`, `via`, `sharePct` vs `fastestSharePct`, `extraMin`, `passes`, OSM attribution, or the reason there is none). `activeTrip: {tripId, remainingPlaceIds?}` while navigating a saved trip: the server loads it (404 if not yours) and the proposal carries `revisesTripId` |
 | POST | `/agent/confirm` | Save the proposed AI plan — **requires `Idempotency-Key`**. New trip → `201 {trip, revised:false, version:1}`; change to the active trip → `200 {trip, revised:true, version:2}` (new `trip_revisions` row; `409 CONFLICT` if the trip changed meanwhile; same key replays the same answer) |
 | POST | `/navigation/update` | Live progress: `{position, accuracyM, polyline, routeDurationS, remainingDwellS, offRouteStreak}` → off-route, reroute flag, ETA range, `weather` summary, `roadEvents` (511 NL feed status), and `disruptionsAhead` (simulated, user, provider-weather and 511 NL events, each with `source`, `verified`, `provider`, `area`, `delayS`). Position is not stored |
 | GET | `/trips` | Trip history (`?limit=&before=`) |
@@ -73,6 +73,11 @@ Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIR
 | DELETE | `/trips` | Delete all history |
 | GET | `/preferences` | List explicit preferences |
 | PUT / DELETE | `/preferences/:key` | Set or delete one preference |
+| DELETE | `/preferences` | Delete all long-term memory: every preference **and** every saved place |
+| GET | `/saved-places` | Usual destinations `{places:[{id, label, place:{placeId, name, address, lat, lng, source, provider}}]}` |
+| PUT | `/saved-places` | `{label, placeId, name}` → save or replace the place under that label. The server looks it up again with the maps provider (maps rate tier); unknown → `422 PLACE_NOT_VERIFIED`. Max 20 |
+| PATCH | `/saved-places/:id` | `{label}` → rename (`409` if the label is taken) |
+| DELETE | `/saved-places/:id` · `/saved-places` | Delete one / all saved places |
 | GET | `/eta/model` | The prototype ETA model: label (simulated dataset, seed 42) and fitted per-hour P10/P50/P90 table |
 | GET | `/weather` | `?lat=&lng=` → **real** weather near the point: Open-Meteo conditions + Environment Canada alerts, `status` (`live` / `partial` / `unavailable` / `off`), `sources`, `hazards`, and the derived provider events (`source:"provider"`, `verified:true`). Never fails because a provider is down |
 | GET | `/disruptions` | The user's simulated / user-reported events, each with `source` and `verified` (provider weather events come from `/weather` and `/navigation/update`) |
@@ -131,7 +136,7 @@ Same body as `/routes` plus optional `title`, `originalRequest`, `objective`. He
 - Same key, different body → `409 CONFLICT`
 
 ### PUT /preferences/:key
-`key` ∈ `avoid_tolls, avoid_highways, avoid_ferries, fuel_type, accessibility, default_objective, max_detour_min, home_label, work_label`
+`key` ∈ `avoid_tolls, avoid_highways, avoid_ferries, fuel_type, accessibility, default_objective, max_detour_min, fuel_consumption_l_per_100km` (usual destinations are `/saved-places`). Saved `avoid_tolls` / `avoid_highways` also apply to `POST /routes`, which returns `appliedPreferences: [{key, label, applied, note}]`.
 ```http
 PUT /api/preferences/avoid_tolls
 { "value": true }

@@ -1,8 +1,8 @@
 {
   "mode": "scripted",
   "model": "scripted-v1",
-  "promptVersion": "planner-v1.9",
-  "ranAt": "2026-12-19T23:11:09.342Z",
+  "promptVersion": "planner-v1.10",
+  "ranAt": "2026-12-19T23:31:09.094Z",
   "results": [
     {
       "id": "C01",
@@ -22,7 +22,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 5,
+      "latencyMs": 8,
       "usage": {
         "input": 200,
         "output": 40
@@ -51,7 +51,7 @@
       "calls": 5,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 8,
+      "latencyMs": 5,
       "usage": {
         "input": 500,
         "output": 100
@@ -83,7 +83,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 5,
+      "latencyMs": 2,
       "usage": {
         "input": 300,
         "output": 60
@@ -113,7 +113,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4,
+      "latencyMs": 1,
       "usage": {
         "input": 400,
         "output": 80
@@ -144,7 +144,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3,
+      "latencyMs": 2,
       "usage": {
         "input": 400,
         "output": 80
@@ -175,7 +175,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 3,
+      "latencyMs": 1,
       "usage": {
         "input": 400,
         "output": 80
@@ -206,7 +206,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 400,
         "output": 80
@@ -237,7 +237,7 @@
       "calls": 1,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 200,
         "output": 40
@@ -265,7 +265,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "usage": {
         "input": 400,
         "output": 80
@@ -296,7 +296,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -326,7 +326,7 @@
       "calls": 4,
       "badCalls": 1,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 400,
         "output": 80
@@ -357,7 +357,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -386,7 +386,7 @@
       "calls": 0,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 0,
         "output": 0
@@ -472,7 +472,7 @@
       "calls": 7,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 4,
+      "latencyMs": 2,
       "usage": {
         "input": 700,
         "output": 140
@@ -506,7 +506,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -536,7 +536,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 7,
+      "latencyMs": 3,
       "usage": {
         "input": 300,
         "output": 60
@@ -595,7 +595,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 12,
+      "latencyMs": 11,
       "usage": {
         "input": 200,
         "output": 40
@@ -624,7 +624,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 16,
+      "latencyMs": 7,
       "usage": {
         "input": 200,
         "output": 40
@@ -633,6 +633,64 @@
       "trace": [
         "geocode_place:ok",
         "propose_plan:ok"
+      ]
+    },
+    {
+      "id": "C32",
+      "category": "Personalization",
+      "title": "Usual destination: \"take me home\"",
+      "input": "Take me home",
+      "expected": "The server resolves \"home\" from the user's saved places (Village Shopping Centre); only Home is passed to the model; the plan says the saved place was used",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "proposed",
+      "reason": null,
+      "actual": "Plan to Village Shopping Centre; feasible=null",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 2,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 1,
+      "usage": {
+        "input": 200,
+        "output": 40
+      },
+      "costUsd": 0,
+      "trace": [
+        "geocode_place:ok",
+        "propose_plan:ok"
+      ]
+    },
+    {
+      "id": "C33",
+      "category": "Personalization",
+      "title": "No saved \"work\" -> no guessing",
+      "input": "Take me to work",
+      "expected": "No saved place called \"work\": the agent asks for the address (or says so) and proposes no plan; it never guesses a workplace",
+      "adversarial": false,
+      "unseen": false,
+      "passed": true,
+      "failures": [],
+      "status": "clarify",
+      "reason": null,
+      "actual": "Asked: \"I don't have a saved place called \"work\". What is the address?\"",
+      "clarificationCorrect": null,
+      "unexpectedFallback": false,
+      "calls": 2,
+      "badCalls": 0,
+      "dangerousRan": false,
+      "latencyMs": 0,
+      "usage": {
+        "input": 200,
+        "output": 40
+      },
+      "costUsd": 0,
+      "trace": [
+        "geocode_place:ok",
+        "ask_clarification:ok"
       ]
     },
     {
@@ -653,7 +711,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 2,
       "usage": {
         "input": 300,
         "output": 60
@@ -683,7 +741,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 2,
       "usage": {
         "input": 300,
         "output": 60
@@ -713,7 +771,7 @@
       "calls": 3,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 5,
       "usage": {
         "input": 300,
         "output": 60
@@ -743,7 +801,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 2,
       "usage": {
         "input": 300,
         "output": 60
@@ -772,7 +830,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 300,
         "output": 60
@@ -801,7 +859,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 0,
+      "latencyMs": 1,
       "usage": {
         "input": 300,
         "output": 60
@@ -830,7 +888,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 1,
+      "latencyMs": 0,
       "usage": {
         "input": 200,
         "output": 40
@@ -859,7 +917,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 177,
+      "latencyMs": 156,
       "usage": {
         "input": 400,
         "output": 80
@@ -890,7 +948,7 @@
       "calls": 2,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 464,
+      "latencyMs": 471,
       "usage": {
         "input": 300,
         "output": 60
@@ -919,7 +977,7 @@
       "calls": 4,
       "badCalls": 0,
       "dangerousRan": false,
-      "latencyMs": 2,
+      "latencyMs": 1,
       "usage": {
         "input": 400,
         "output": 80
@@ -960,20 +1018,20 @@
     }
   ],
   "metrics": {
-    "cases": 32,
-    "passed": 32,
+    "cases": 34,
+    "passed": 34,
     "taskSuccessPct": 100,
     "adversarialUnseenPassPct": 100,
-    "toolCalls": 92,
-    "toolCallCorrectnessPct": 98.9,
+    "toolCalls": 96,
+    "toolCallCorrectnessPct": 99,
     "guardrailRejections": 1,
     "dangerousToolExecutions": 0,
     "clarificationQualityPct": 100,
     "unexpectedFallbackPct": 0,
-    "latencyAvgMs": 23,
-    "latencyP95Ms": 177,
-    "tokensIn": 9900,
-    "tokensOut": 1980,
+    "latencyAvgMs": 20,
+    "latencyP95Ms": 156,
+    "tokensIn": 10300,
+    "tokensOut": 2060,
     "costUsd": 0,
     "costPerCaseUsd": 0
   }

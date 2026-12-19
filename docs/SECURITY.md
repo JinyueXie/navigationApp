@@ -12,6 +12,7 @@
 | Trips the user saved: chosen stops (label, address, coordinates; a start that is the user's own position is rounded to ~100 m), route summary, deadline, and each confirmed change as a revision | Trip history | `trips`, `stops`, `trip_revisions` | User-set: 7 / 30 / 90 (default) / 365 days, then purged automatically. Deletable one by one or all at once |
 | Original typed request | Shown in history | `trips.original_request` | Same as the trip. **Not stored** if the user turns off "Save my original trip requests" |
 | Explicit preferences (avoid tolls, fuel type…) | Personalization | `preferences` | Until the user deletes them. Only allow-listed keys (DB `CHECK`); `source` can only be `explicit`, so nothing is inferred |
+| Usual destinations (label + verified place) | "Take me home" | `saved_places` | Until the user deletes them (one, all, or with the account). Created only by the user, never learned from trips; only the place a message mentions is given to the AI (no coordinates) |
 | AI run metadata (model, prompt version, tokens, cost, latency, status) + **redacted** request and tool arguments | Observability, evaluation | `agent_runs`, `tool_calls` | 30 days |
 | Live GPS positions during navigation | Off-route detection, ETA | **Not stored.** Processed in memory per request by `/api/navigation/update` | None |
 | Disruption events (simulated or user-reported: type, point, time) | Reroute recommendations | PostgreSQL `disruption_events`, per user; never shared between users | 1 hour (`expires_at`) |
@@ -81,8 +82,10 @@ These layers do not make injection impossible: the model could still *repeat* in
 | Delete one trip / all trips | History & privacy tab → *Delete* / *Delete all history* (`DELETE /api/trips/:id`, `DELETE /api/trips`) |
 | History retention period, opt out of storing requests | History & privacy tab (`PATCH /api/me`) |
 | Inspect / change / delete each preference | History & privacy tab → *Saved preferences* (`GET/PUT/DELETE /api/preferences/:key`) |
+| Inspect / rename / delete usual destinations | History & privacy tab → *Usual destinations* (`/api/saved-places`) |
+| Delete all long-term memory at once | History & privacy tab → *Delete all preferences and saved places* (`DELETE /api/preferences`) |
 | Sign out one device / all other devices | Security tab (`DELETE /api/auth/sessions/:id`, `POST /api/auth/logout-all`) |
-| Delete account and everything linked | Security tab → *Delete my account* (`DELETE /api/me`, password required; cascades to sessions, auth links, trips, stops, preferences; AI run and security-event rows lose their user link) |
+| Delete account and everything linked | Security tab → *Delete my account* (`DELETE /api/me`, password required; cascades to sessions, auth links, trips, stops, preferences, saved places, conversations, own disruption events and own fuel prices; AI run and security-event rows lose their user link) |
 
 ## 8. Known gaps (honest list)
 - No external identity provider (OIDC/SSO) and no passkeys (WebAuthn) yet; the API depends only on `req.user`, so either can be added behind `requireAuth`. No email-address change flow.
