@@ -194,3 +194,52 @@ describe('live endpoints: ETA range and disruptions', () => {
     expect(r.body.etaRange.model).toMatch(/Prototype/);
   });
 });
+
+describe('vision endpoint (fixed vision adapter, no network)', () => {
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+  const mk = async (vision) => {
+    const express = (await import('express')).default;
+    const { visionRouter } = await import('../src/routes/vision.js');
+    const { requireAuth } = await import('../src/middleware/auth.js');
+    const { errorHandler } = await import('../src/middleware/errors.js');
+    return express().use(express.json({ limit: '6mb' })).use(requireAuth).use('/vision', visionRouter({ vision })).use(errorHandler);
+  };
+  test('reads a sign, interprets it deterministically, never stores the image', async () => {
+    const { createFixedVision } = await import('../src/adapters/vision/openai.js');
+    const app2 = await mk(createFixedVision({ kind: 'parking_sign', readableText: 'NO PARKING 8AM-6PM MON-FRI', rules: [{ type: 'no_parking', text: 'No parking 8am-6pm Mon-Fri', days: 'Mon-Fri', startTime: '08:00', endTime: '18:00', limitMinutes: null, confidence: 0.92 }], overallConfidence: 0.9, uncertainties: [] }));
+    const r = await request(app2).post('/vision/sign').set(auth()).send({ image: tinyPng, hint: 'parking_sign', at: '2026-12-18T13:30:00Z', utcOffsetMin: -210 });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ imageStored: false, interpretation: { decision: 'likely_not_allowed', requiresConfirmation: true } });
+  });
+  test('malformed model output is rejected; non-images are rejected; no model -> 503', async () => {
+    const { createFixedVision } = await import('../src/adapters/vision/openai.js');
+    const bad = await mk(createFixedVision({ kind: 'parking_sign', rules: 'lots' }));
+    expect((await request(bad).post('/vision/sign').set(auth()).send({ image: tinyPng })).body.error.code).toBe('VISION_MALFORMED');
+    expect((await request(bad).post('/vision/sign').set(auth()).send({ image: 'data:text/html;base64,PHNjcmlwdD4=' })).status).toBe(400);
+    const none = await mk(null);
+    expect((await request(none).post('/vision/sign').set(auth()).send({ image: tinyPng })).status).toBe(503);
+  });
+});
+
+describe('voice transcription endpoint (fixed transcriber, no network)', () => {
+  const wavB64 = (() => { const b = Buffer.alloc(44 + 3200); b.write('RIFF', 0); b.writeUInt32LE(36 + 3200, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(3200, 40); return b.toString('base64'); })();
+  const mk = async (transcriber) => {
+    const express = (await import('express')).default;
+    const { voiceRouter } = await import('../src/routes/voice.js');
+    const { requireAuth } = await import('../src/middleware/auth.js');
+    const { errorHandler } = await import('../src/middleware/errors.js');
+    return express().use(express.json({ limit: '3mb' })).use(requireAuth).use('/voice', voiceRouter({ transcriber })).use(errorHandler);
+  };
+  test('transcribes a WAV and passes place-name hints; audio not stored', async () => {
+    let seenHints;
+    const app2 = await mk({ model: 'fixed', async transcribe({ hints }) { seenHints = hints; return { text: 'take me to Avalon Mall', model: 'fixed' }; } });
+    const r = await request(app2).post('/voice/transcribe').set(auth()).send({ audio: wavB64, hints: ['Kenmount Fuel'] });
+    expect(r.body).toEqual({ text: 'take me to Avalon Mall', model: 'fixed', audioStored: false });
+    expect(seenHints).toEqual(expect.arrayContaining(['Kenmount Fuel', 'Avalon Mall']));
+  });
+  test('rejects non-WAV data; 503 when not configured', async () => {
+    const app2 = await mk({ model: 'x', async transcribe() { return { text: 'x' }; } });
+    expect((await request(app2).post('/voice/transcribe').set(auth()).send({ audio: Buffer.from('hello world, definitely not a wav file at all!!').toString('base64').repeat(4) })).body.error.code).toBe('BAD_AUDIO');
+    expect((await request(await mk(null)).post('/voice/transcribe').set(auth()).send({ audio: wavB64 })).status).toBe(503);
+  });
+});

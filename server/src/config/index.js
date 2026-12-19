@@ -10,6 +10,8 @@ const schema = z.object({
   GOOGLE_MAPS_API_KEY: z.string().optional().default(''),
   OPENAI_API_KEY: z.string().optional().default(''),
   OPENAI_MODEL: z.string().optional().default(''),
+  OPENAI_VISION_MODEL: z.string().optional().default(''), // optional: a separate image-capable model
+  OPENAI_TRANSCRIBE_MODEL: z.string().optional().default('gpt-4o-mini-transcribe'), // speech-to-text for voice
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
   SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(24),
 });

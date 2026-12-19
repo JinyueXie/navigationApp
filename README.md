@@ -16,14 +16,17 @@ Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (ve
 | **B. Constraints & optimization**: must/prefer, deadline, max detour, opening hours, fuel type, accessible parking, stop-order optimization, objectives, "Why this route" checklist | **Constraint conflict** | `constraints.js`, `tools.js` `optimize_stops` |
 | **J. Security**: untrusted-data tagging, no dangerous tools, output validation, least-privilege DB, rate limits | **Untrusted place content** | `tools.js`, `docs/SECURITY.md` |
 | AI timeout / error / provider outage → manual fallback, input kept | **Provider/model outage** | `orchestrator.js`, `AgentPanel.jsx` |
-| **I. Evaluation suite**: 23 cases (incl. adversarial and unseen), scripted + real-model runs, metrics, CI regression | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
+| **I. Evaluation suite**: 26 cases (incl. adversarial and unseen), scripted + real-model runs, metrics, CI regression | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
 | Live navigation: GPS or simulated drive, off-route detection (with jitter guard), reroute, ETA refresh, arrival | — (baseline) | `navigation.js`, `NavigationPanel.jsx` |
 | **D. Preferences**: explicit only; inspect, edit, delete; applied and shown by the planner | **Personalization control** | `Preferences.jsx`, `routes/agent.js` |
 | **F. Disruptions**: closure / congestion ahead detected during navigation, impact vs bypass, recommendation with source (simulated/user/provider), user confirms reroute | **Disruption and uncertainty** | `disruptions.js`, `NavigationPanel.jsx` |
+| **H. Retrieval**: curated local notes (entrances, accessible parking, EV chargers), cited answers [N001], abstains on missing or stale evidence, notes treated as untrusted | **Untrusted place content** | `retrieval.js`, `knowledge/notes.json` |
+| **G. Photo of a sign**: vision model transcribes a parking sign / road notice into structured rules with confidence; server decides "allowed / not allowed / unclear" for the time; always asks to confirm; can report a closure as unverified | — | `routes/vision.js`, `signs.js`, `SignCheck.jsx` |
+| **C. Voice (prototype)**: conversation mode with voice-activity detection, OpenAI transcription with place-name hints, barge-in (talk over the assistant to interrupt), "did you say…?", choose by name or "number two", saving needs a spoken "confirm"; touch alternative always available; **driving mode** hides typing and details while navigating | **Mid-trip change** (by voice) | `useVoice.js`, `routes/voice.js`, `voiceIntent.js` |
 | **E. ETA range (prototype)**: likely arrival + range + confidence + uncertainty drivers + deadline risk, from a model fitted on a reproducible simulated dataset | **Disruption and uncertainty** | `etaModel.js`, `EtaRange.jsx` |
 | Trip history with delete one / delete all / retention setting | — (baseline) | `History.jsx` |
 
-All seven acceptance scenarios are demonstrated. Capabilities C, G and H are documented designs (see `docs/AI_DESIGN.md` §9).
+All seven acceptance scenarios are demonstrated, and all ten capabilities A–J have a working implementation (C and E as labelled prototypes; D without "usual destinations"); see `docs/AI_DESIGN.md` §9.
 
 ## Documents
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): system and AI-orchestration diagrams, trust boundaries, key decisions
@@ -57,11 +60,12 @@ Without an OpenAI key the app runs in manual mode, which is also the AI fallback
 ## Tests and evaluation
 ```bash
 cd server
-npm test               # 90 tests: unit (planning, geo, navigation), orchestrator scenarios, API + real PostgreSQL, eval gate
-npm run eval           # 23 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
+npm test               # 125 tests: unit (planning, geo, navigation), orchestrator scenarios, API + real PostgreSQL, eval gate
+npm run eval           # 26 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
 npm run eval:openai    # same cases with the real model (a few cents) -> adds a column to docs/EVAL_RESULTS.md
 npm run ai:smoke       # one real-model run with the full trace (simulated maps)
 npm run maps:check     # checks the configured maps provider (geocode, nearby, route)
+npm run vision:smoke -- ../docs/demo/parking-sign.png   # reads a sign photo with your real model
 npm run eta:dataset    # exports the simulated ETA dataset (seed 42) and the fitted model table
 ```
 Integration tests need the database and `DATABASE_URL`. GitHub Actions runs everything on every push.
@@ -75,6 +79,8 @@ Integration tests need the database and `DATABASE_URL`. GitHub Actions runs ever
 - **Simulated drive**: moves along the route about 120 m per second; "Go off route" shifts the position about 450 m; "Slow traffic" reports 30% slower progress; "Road closure / Congestion ahead" places a **simulated** event 700 m ahead.
 - **ETA range model**: fitted on a simulated dataset (seed 42, 5,000 trips), labelled as a prototype in the UI.
 - **Disruption feed**: simulated and user-reported events only; no verified incident feed.
+- **Voice** needs a microphone and permission; with `OPENAI_API_KEY` it uses OpenAI transcription (`OPENAI_TRANSCRIBE_MODEL`, default `gpt-4o-mini-transcribe`), otherwise Chrome/Edge's built-in recognizer. Headphones help barge-in (no echo).
+- **Local notes** (`server/knowledge/notes.json`): demo content written for this assessment, not verified on site; one note contains a planted prompt injection for testing.
 - **Dev login**: passwordless, disabled in production.
 - Not claimed: live traffic, predictive accuracy, safety certification or production readiness.
 

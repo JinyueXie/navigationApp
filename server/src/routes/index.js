@@ -13,6 +13,8 @@ import { GeocodeBody, NearbyBody, RouteBody, CreateTripBody, IdParam, PrefParam,
 import * as trips from '../services/tripService.js';
 import { agentRouter } from './agent.js';
 import { liveRouter } from './live.js';
+import { visionRouter } from './vision.js';
+import { voiceRouter } from './voice.js';
 
 export const api = Router();
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -74,6 +76,8 @@ api.delete('/me', wrap(async (req, res) => {
 
 // ---------- AI planner ----------
 api.use('/agent', agentRouter());
+api.use('/vision', visionRouter());
+api.use('/voice', voiceRouter());
 
 // ---------- places & routing ----------
 const mapsLimiter = rateLimit({ windowMs: 60_000, limit: 60, keyGenerator: (req) => req.user.id, standardHeaders: 'draft-7', legacyHeaders: false });

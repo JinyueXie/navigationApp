@@ -1,0 +1,80 @@
+// Pure voice-turn logic (capability C). No browser APIs here, so it can be unit-tested.
+
+export const MIN_CONFIDENCE = 0.6;        // below this, ask "did you say…?"
+export const CONFIRM_MIN_CONFIDENCE = 0.75; // saving needs a clearer "confirm"
+
+const words = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9' ]/g, ' ').split(/\s+/).filter(Boolean);
+const CONFIRM = /^(confirm|confirmed|yes confirm|confirm it|confirm the trip|save it|yes save it|save the trip)$/;
+const CANCEL = /^(cancel|stop|never mind|nevermind|no thanks)$/;
+
+/**
+ * Decide what a recognised utterance means in the current conversation state.
+ * @param {{ transcript: string, confidence: number|undefined, alternatives?: string[] }} heard
+ * @param {object|null} result  the last agent result shown to the user
+ * @returns {{ action: 'confirm'|'select'|'send'|'cancel'|'repeat'|'ask_again'|'ignore', placeId?, text?, reason?, alternatives? }}
+ */
+export function interpret(heard, result) {
+  const text = String(heard.transcript ?? '').trim();
+  const norm = words(text).join(' ');
+  if (!norm) return { action: 'ignore', reason: 'nothing heard' };
+  // Chrome sometimes reports confidence 0 for final results; treat 0/undefined as unknown (= acceptable for normal text).
+  const conf = heard.confidence > 0 ? heard.confidence : 0.8;
+
+  if (CANCEL.test(norm)) return { action: 'cancel' };
+  if (/^(repeat|say (that|it) again|what)$/.test(norm)) return { action: 'repeat' };
+
+  // Consequential action: saving requires an explicit, clearly heard "confirm" while a plan is waiting.
+  if (CONFIRM.test(norm)) {
+    if (result?.status !== 'proposed') return { action: 'ask_again', reason: 'There is no plan to confirm yet.' };
+    if (conf < CONFIRM_MIN_CONFIDENCE) return { action: 'ask_again', reason: 'I did not catch that clearly. Say "confirm" again, or tap Confirm.' };
+    return { action: 'confirm' };
+  }
+
+  if (conf < MIN_CONFIDENCE) {
+    return { action: 'ask_again', reason: 'I may have misheard.', alternatives: [text, ...(heard.alternatives ?? [])].filter((v, i, a) => v && a.indexOf(v) === i).slice(0, 3) };
+  }
+
+  // Choosing one of the offered places by name ("Avalon", "the first one").
+  if (result?.status === 'clarify' && result.options?.length) {
+    // "number two", "option 3", "the second one", "last", or just "2" / "two" on its own.
+    const NUM = { one: 0, two: 1, three: 2, four: 3, '1': 0, '2': 1, '3': 2, '4': 3 };
+    const ORD = { first: 0, '1st': 0, second: 1, '2nd': 1, third: 2, '3rd': 2, fourth: 3, '4th': 3 }; // not "one": "the village one" is a name
+    const w = words(text);
+    let idx;
+    const m = norm.match(/\b(?:number|option|choice|no)\s+(one|two|three|four|[1-4])\b/);
+    if (m) idx = NUM[m[1]];
+    else if (w.length <= 2 && w.some((x) => x in NUM)) idx = NUM[w.find((x) => x in NUM)];
+    else if (w.some((x) => x in ORD)) idx = ORD[w.find((x) => x in ORD)];
+    else if (w.includes('last')) idx = result.options.length - 1;
+    if (idx !== undefined && result.options[idx]) return { action: 'select', placeId: result.options[idx].placeId };
+    const scored = result.options.map((o) => {
+      const nameWords = words(o.name).filter((w) => w.length > 2 && !['the', 'simulated', 'centre', 'center', 'shopping', 'mall'].includes(w));
+      return { o, hits: nameWords.filter((w) => norm.includes(w)).length };
+    }).filter((x) => x.hits > 0).sort((a, b) => b.hits - a.hits);
+    if (scored.length === 1 || (scored.length > 1 && scored[0].hits > scored[1].hits)) return { action: 'select', placeId: scored[0].o.placeId };
+  }
+  return { action: 'send', text };
+}
+
+/** Short spoken version of an agent result (drivers should not need to read the screen). */
+export function spokenReply(result, { driving = false } = {}) {
+  if (!result) return '';
+  const clean = (s) => String(s ?? '').replace(/\[N\d{3}\]/g, '').replace(/\(simulated\)/g, '').replace(/\s+/g, ' ').replace(/\s+([,.?!])/g, '$1').trim();
+  switch (result.status) {
+    case 'clarify': {
+      const opts = (result.options ?? []).map((o) => clean(o.name));
+      if (!opts.length) return clean(result.question);
+      if (opts.length === 2) return `${clean(result.question)} ${opts[0]}, or ${opts[1]}?`;
+      // 3+ choices: number them so the user can just say "number two".
+      return `${clean(result.question)} ${opts.slice(0, 4).map((o, i) => `Number ${i + 1}: ${o}.`).join(' ')} Say the number or the name.`;
+    }
+    case 'proposed': {
+      const late = result.feasibility?.feasible === false ? ' Note: this misses your deadline.' : '';
+      const summary = driving ? clean(result.summary).split(/(?<=[.!?])\s/)[0] : clean(result.summary); // shorter while driving
+      return `${summary}${late} Say "confirm" to save it${driving ? '' : ', or tap Confirm'}.`;
+    }
+    case 'answer': return clean(result.answer);
+    case 'fallback': return 'The AI planner is not available right now. Please use the manual planner on screen when it is safe.';
+    default: return '';
+  }
+}

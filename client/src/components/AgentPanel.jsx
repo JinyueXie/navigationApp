@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useVoice } from '../hooks/useVoice.js';
+import { interpret, spokenReply } from '../lib/voiceIntent.js';
 import { api } from '../lib/api.js';
 import { SourceBadge } from './PlaceSearch.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
@@ -15,7 +17,7 @@ const EXAMPLES = [
  * Nothing is saved until the user presses Confirm. On any AI failure the user's text is kept
  * and the manual planner below stays available.
  */
-export function AgentPanel({ location, onPreview, onUseManually }) {
+export function AgentPanel({ location, onPreview, onUseManually, driving = false }) {
   const [text, setText] = useState('');
   const [convId, setConvId] = useState(null);
   const [result, setResult] = useState(null);
@@ -24,6 +26,33 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
   const [saved, setSaved] = useState(null);
   const [confirmKey, setConfirmKey] = useState(null);
   const [showTrace, setShowTrace] = useState(false);
+  const voice = useVoice({ getHints: () => {
+    // Bias speech recognition toward names currently on screen (options, plan stops).
+    const r = resultRef.current;
+    return [...(r?.options ?? []).map((o) => o.name), ...(r?.plan ? [r.plan.destination.label, ...r.plan.waypoints.map((w) => w.label)] : [])].map((n) => n.replace(' (simulated)', ''));
+  } });
+  const voiceTurn = useRef(false);     // was the last turn spoken?
+  const resultRef = useRef(null);       // latest result, for voice callbacks
+  const convIdRef = useRef(null);       // latest conversation id (callbacks may come from an older render)
+  const confirmKeyRef = useRef(null);
+  const lastSpoken = useRef('');
+  const [voiceNote, setVoiceNote] = useState(null); // "did you say…?" when speech was unclear
+
+  function say(text, opts) { lastSpoken.current = text; voice.speak(text, opts); }
+  voice.updateHandler(onHeard);
+
+  // One spoken turn: interpret what was heard in the current state, then act (capability C).
+  function onHeard(heard) {
+    setVoiceNote(null);
+    voiceTurn.current = true;
+    const it = interpret(heard, resultRef.current);
+    if (it.action === 'confirm') return confirm(true);
+    if (it.action === 'select') return send({ message: '', selectedPlaceId: it.placeId });
+    if (it.action === 'send') { setText(it.text); return send({ message: it.text }); }
+    if (it.action === 'cancel') return say('Okay, cancelled.');
+    if (it.action === 'repeat') return say(lastSpoken.current || 'Nothing to repeat yet.');
+    if (it.action === 'ask_again') { setVoiceNote(it); return say(it.alternatives?.length > 1 ? `${it.reason} Did you mean: ${it.alternatives[0]}, or ${it.alternatives[1]}? You can also tap or type.` : it.reason); }
+  }
 
   async function send({ message = text, selectedPlaceId } = {}) {
     setBusy(true); setError(null); setSaved(null);
@@ -32,15 +61,23 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
         method: 'POST',
         body: {
           message, selectedPlaceId,
-          ...(convId ? { conversationId: convId } : {}),
+          ...(convIdRef.current ? { conversationId: convIdRef.current } : {}),
           ...(location ? { location: { lat: location.lat, lng: location.lng } } : {}),
           utcOffsetMin: -new Date().getTimezoneOffset(),
+          inputMode: voiceTurn.current ? 'voice' : 'text',
         },
       });
       setConvId(r.conversationId);
+      convIdRef.current = r.conversationId;
       setResult(r);
+      resultRef.current = r;
+      if (voiceTurn.current) {
+        // Speak a short reply; after a question, listen once for the answer (turn-taking). Push-to-talk otherwise.
+        say(spokenReply(r, { driving }), { onEnd: () => { if (r.status === 'clarify' && voice.engine === 'browser') voice.start(onHeard); } });
+      }
       if (r.status === 'proposed') {
-        setConfirmKey(crypto.randomUUID()); // one key per proposal: double-tap safe
+        const key = crypto.randomUUID(); // one key per proposal: double-tap safe
+        setConfirmKey(key); confirmKeyRef.current = key;
         const p = r.plan;
         onPreview({
           stops: [{ ...p.origin, kind: 'origin' }, ...p.waypoints.map((w) => ({ ...w, kind: 'waypoint' })), { ...p.destination, kind: 'destination' }],
@@ -55,35 +92,63 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
       // fallback: keep the user's text so nothing is lost
     } catch (e) {
       setError(`${e.message}. Your request is kept — you can also plan manually below.`);
-    } finally { setBusy(false); }
+      if (voiceTurn.current) say('Sorry, something went wrong. Your request is kept on screen.');
+    } finally { setBusy(false); voiceTurn.current = false; }
   }
 
-  async function confirm() {
+  async function confirm(byVoice = false) {
     setBusy(true); setError(null);
     try {
-      const { trip } = await api('/agent/confirm', { method: 'POST', body: { conversationId: convId }, headers: { 'Idempotency-Key': confirmKey } });
+      const { trip } = await api('/agent/confirm', { method: 'POST', body: { conversationId: convIdRef.current }, headers: { 'Idempotency-Key': confirmKeyRef.current } });
       setSaved(trip);
-    } catch (e) { setError(e.message); }
+      if (byVoice === true) say('Confirmed and saved.');
+    } catch (e) { setError(e.message); if (byVoice === true) say('Sorry, I could not save it.'); }
     finally { setBusy(false); }
   }
 
   function reset() {
-    setConvId(null); setResult(null); setSaved(null); setText(''); setError(null); onPreview(null);
+    setConvId(null); convIdRef.current = null; resultRef.current = null; setResult(null); setSaved(null); setText(''); setError(null); onPreview(null);
   }
 
   return (
     <section className="agent">
       <h3>Plan with AI</h3>
+      {driving && <p className="driving-banner">🚗 Driving mode: use voice (tap 🎤 once, or a steering-wheel / hands-free button). Typing and details are hidden. Pull over to read or type.</p>}
       {!location && <p className="hint">Tip: share your location so the planner can route from where you are.</p>}
       <form onSubmit={(e) => { e.preventDefault(); if (text.trim().length >= 2) send(); }}>
-        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={1000}
-                  placeholder={result?.status === 'clarify' ? 'Type your answer…' : result?.status === 'proposed' ? 'Change something, e.g. "add a pharmacy after the gas station"' : 'Where do you want to go?'} />
+        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={driving ? 1 : 3} maxLength={1000} disabled={driving}
+                  placeholder={driving ? 'Pull over to type — voice is available' : result?.status === 'clarify' ? 'Type your answer…' : result?.status === 'proposed' ? 'Change something, e.g. "add a pharmacy after the gas station"' : 'Where do you want to go?'} />
         <div className="row">
           <button className="primary" disabled={busy || text.trim().length < 2}>{busy ? 'Planning…' : result ? 'Send' : 'Plan trip'}</button>
+          {voice.supported && (
+            <button type="button" className={`mic ${voice.active ? 'on' : ''}`}
+                    onClick={() => (voice.active ? voice.stop() : voice.start(onHeard))}
+                    aria-label={voice.active ? 'Stop voice conversation' : 'Start voice conversation'}
+                    title={voice.continuous ? 'Conversation mode: tap to start, tap again to stop' : 'Push to talk'}>
+              {voice.active ? '■' : '🎤'}
+            </button>
+          )}
           {result && <button type="button" onClick={reset}>New trip</button>}
         </div>
       </form>
-      {!result && (
+      {voice.active && (
+        <p className="listening">
+          <span className="dot" /> {voice.hearing ? 'Hearing you…' : voice.transcribing ? 'Understanding…' : voice.continuous ? 'Mic on: just talk (you can interrupt me)' : 'Listening…'}
+          {voice.interim && <em> “{voice.interim}”</em>}
+        </p>
+      )}
+      {voice.speaking && <p className="hint">Speaking… <button type="button" className="link" onClick={voice.stopSpeaking}>Stop</button>{voice.continuous ? ' or just start talking' : ' (or tap the mic to interrupt)'}</p>}
+      {voice.error && <p className="error">{voice.error}</p>}
+      {voiceNote?.alternatives?.length > 0 && (
+        <div className="did-you-mean"><span className="hint">Did you say:</span>
+          {voiceNote.alternatives.map((a) => <button key={a} type="button" onClick={() => { setVoiceNote(null); setText(a); send({ message: a }); }}>{a}</button>)}
+        </div>
+      )}
+      {voice.engine === 'none' && <p className="hint">Voice input needs a microphone and Chrome or Edge. You can always type.</p>}
+      {voice.supported && !result && !voice.active && (
+        <p className="hint">🎤 {voice.continuous ? `Tap once for conversation mode (speech recognition: ${voice.engineModel}).` : 'Push to talk (basic browser speech recognition).'} Voice is for hands-free use: don't handle your phone while driving.</p>
+      )}
+      {!result && !driving && (
         <div className="examples">
           {EXAMPLES.map((ex) => <button key={ex} type="button" className="link" onClick={() => setText(ex)}>“{ex}”</button>)}
         </div>
@@ -102,15 +167,22 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
           <p>{result.question}</p>
           {result.options?.length > 0 && (
             <ul className="candidates">
-              {result.options.map((o) => (
+              {result.options.map((o, i) => (
                 <li key={o.placeId}>
-                  <button type="button" disabled={busy} onClick={() => send({ message: '', selectedPlaceId: o.placeId })}>
-                    <strong>{o.name}</strong><span>{o.address}</span><SourceBadge source={o.dataSource} />
+                  <button type="button" disabled={busy} className={driving ? 'big' : ''} onClick={() => send({ message: '', selectedPlaceId: o.placeId })}>
+                    <strong>{i + 1}. {o.name}</strong>{!driving && <span>{o.address}</span>}{!driving && <SourceBadge source={o.dataSource} />}
                   </button>
                 </li>
               ))}
             </ul>
           )}
+        </div>
+      )}
+
+      {result?.status === 'answer' && (
+        <div className="bubble">
+          <p>{result.answer}</p>
+          <Sources citations={result.citations} abstained={result.retrieval?.abstained} />
         </div>
       )}
 
@@ -136,7 +208,7 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
               <ul>{result.alternatives.map((a, i) => <li key={i}>{a.label}</li>)}</ul>
             </div>
           )}
-          {(result.explanation?.length > 0 || result.constraints?.length > 0) && (
+          {!driving && (result.explanation?.length > 0 || result.constraints?.length > 0) && (
             <details className="why" open>
               <summary>Why this route</summary>
               {result.explanation?.length > 0 && <ul>{result.explanation.map((e, i) => <li key={i}>{e}</li>)}</ul>}
@@ -154,10 +226,16 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
               {result.rejected?.length > 0 && <p className="hint">Not chosen: {result.rejected.map((r) => `${r.name.replace(' (simulated)', '')} (${r.reason})`).join(', ')}</p>}
             </details>
           )}
+          {!driving && result.localNotes?.length > 0 && (
+            <details className="why">
+              <summary>Local notes ({result.localNotes.length})</summary>
+              <Sources citations={result.localNotes} showText />
+            </details>
+          )}
           <p className="hint">Route data: <SourceBadge source={result.route.source} />{!result.route.trafficAware && ' · no live traffic'}</p>
           {saved ? <p className="ok">Saved to history.</p> : (
             <div className="row">
-              <button className="primary" disabled={busy} onClick={confirm}>Confirm &amp; save</button>
+              <button className={`primary ${driving ? 'big' : ''}`} disabled={busy} onClick={confirm}>Confirm &amp; save</button>
               <button type="button" onClick={() => onUseManually(result.plan)}>Edit manually</button>
             </div>
           )}
@@ -169,7 +247,7 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
           {Object.keys(result.activePreferences ?? {}).length > 0 && (
             <p className="hint">Using your saved preferences: {Object.entries(result.activePreferences).map(([k, v]) => `${k.replace(/_/g, ' ')} = ${JSON.stringify(v)}`).join(', ')}</p>
           )}
-          {result.trace?.length > 0 && (
+          {!driving && result.trace?.length > 0 && (
             <>
               <button type="button" className="link" onClick={() => setShowTrace((s) => !s)}>{showTrace ? 'Hide' : 'Show'} how this was planned ({result.trace.length} steps, {result.latencyMs} ms)</button>
               {showTrace && (
@@ -186,5 +264,24 @@ export function AgentPanel({ location, onPreview, onUseManually }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** Citations for retrieved local notes (capability H): note id, title, source and last-reviewed date. */
+function Sources({ citations = [], abstained, showText = false }) {
+  if (!citations.length) return abstained ? <p className="hint">No reliable local information was found (missing or out of date).</p> : null;
+  return (
+    <div className="sources">
+      {!showText && <div className="hint">Sources</div>}
+      <ul>
+        {citations.map((c) => (
+          <li key={c.noteId}>
+            <strong>[{c.noteId}]</strong> {c.title}
+            {showText && <div className="note-text">{c.text}</div>}
+            <div className="hint">{c.source} · last reviewed {c.updatedAt} · not verified on site</div>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

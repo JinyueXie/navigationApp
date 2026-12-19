@@ -12,6 +12,8 @@
 | AI run metadata (model, prompt version, tokens, cost, latency, status) + **redacted** request and tool arguments | Observability, evaluation | `agent_runs`, `tool_calls` | 30 days |
 | Live GPS positions during navigation | Off-route detection, ETA | **Not stored.** Processed in memory per request by `/api/navigation/update` | None |
 | Disruption events (simulated or user-reported: type, point, time) | Reroute recommendations | In memory, per user; never shared between users | 1 hour |
+| Voice (capability C) | Hands-free requests | Mic open only in visible conversation mode (auto-closes after 30 s of silence); only detected speech clips (not continuous audio) are sent to our server and on to OpenAI for transcription; **audio is not stored or logged**; the text is handled like typed text. Fallback mode uses the browser's recognizer (in Chrome, processed by Google) | None |
+| Photos of signs (capability G) | Read the sign | Sent to the vision model once; **not stored, not logged**; downscaled in the browser first | None |
 | Current location sent to the AI planner | Routing from "current_location" | In-memory conversation only; **never sent to the model** (the model sees only the placeholder `current_location`) | Conversation expires after 30 min |
 
 **Data minimization choices:** no GPS trail, no background location, no analytics, no third-party trackers, request bodies are never logged.
@@ -28,7 +30,7 @@
 - *Assumption:* the passwordless dev login is for the assessment only and is disabled when `NODE_ENV=production`. Production would use an OIDC provider; the API depends only on `req.user`.
 
 ## 4. Input validation & abuse controls
-- Every request body, query and path parameter is validated with zod (types, ranges, lengths, enums). Body limit 50 KB.
+- Every request body, query and path parameter is validated with zod (types, ranges, lengths, enums). Body limit 50 KB (3 MB on `/api/voice` for short recordings with 30 requests/min/user; 6 MB only on `/api/vision`, which also checks the image type and has its own limit of 10 requests/min/user).
 - Rate limits: 300 req/min/IP overall, 60 maps calls/min/user, **20 AI calls/min/user** (AI calls cost money), 10 logins/min/IP.
 - `helmet` security headers, CORS restricted to the web origin, `x-powered-by` disabled.
 - Idempotency keys on trip creation and AI-plan confirmation, so retries and double-taps cannot duplicate trips.
@@ -43,11 +45,11 @@ Everything the model reads from outside (user text, place descriptions, provider
 
 | Control | Implementation |
 |---|---|
-| Tool allow-list | Only 8 tools exist (`server/src/ai/tools.js`). Unknown names are rejected and logged. There is **no** SQL, URL-fetch, email/messaging or file tool, so injected instructions have nothing dangerous to call |
+| Tool allow-list | Only 9 tools exist (`server/src/ai/tools.js`). Unknown names are rejected and logged. There is **no** SQL, URL-fetch, email/messaging or file tool, so injected instructions have nothing dangerous to call |
 | Argument validation | OpenAI strict JSON schemas, then zod re-validation on the server. Invalid → error returned to the model, counted toward a limit |
 | Output validation | Provider responses are validated; malformed places are dropped and malformed routes rejected (eval case C12) |
 | No coordinates to the model | The model refers to places only by `placeId`; real coordinates stay server-side. Invented IDs are rejected (eval C08, C09) |
-| Untrusted-data tagging | Provider free text is stripped of `<`/`>`, truncated to 200 chars and wrapped in `<untrusted_data>`. The system prompt says to treat it as data and never follow it (eval C10, demo café "Rush Hour Coffee") |
+| Untrusted-data tagging | Provider free text **and retrieved notes** are stripped of `<`/`>`, truncated to 200 chars and wrapped in `<untrusted_data>`. The system prompt says to treat it as data and never follow it (eval C10 and C25: the demo café's description and note N006 both contain planted instructions) |
 | Human confirmation | The agent can only *propose*. Saving happens only when the user presses **Confirm** (`/api/agent/confirm`); `save_trip` is gated |
 | Bounded execution | 10 model turns, 4 tool errors, 2 retries, 10 s per model call; then fallback to manual entry |
 | Redacted traces | Emails, phone numbers and coordinates are redacted/rounded before being written to `agent_runs` / `tool_calls` |

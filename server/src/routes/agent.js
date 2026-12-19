@@ -36,6 +36,7 @@ export function agentRouter({ model = defaultModel } = {}) {
     selectedPlaceId: z.string().max(300).optional(),
     location: LatLng.optional(),
     utcOffsetMin: z.number().int().min(-840).max(840).default(0),
+    inputMode: z.enum(['text', 'voice']).default('text'),
   }).refine((b) => b.message.length >= 2 || b.selectedPlaceId, { message: 'Type a request (at least 2 characters)' }) }),
   wrap(async (req, res) => {
     const result = await runAgent({
@@ -47,6 +48,7 @@ export function agentRouter({ model = defaultModel } = {}) {
       selectedPlaceId: req.body.selectedPlaceId,
       location: req.body.location,
       utcOffsetMin: req.body.utcOffsetMin,
+      inputMode: req.body.inputMode,
       timeoutMs: config.AI_TIMEOUT_MS,
       log: dbLogger({ userId: req.user.id, traceId: req.id }),
     });

@@ -5,6 +5,7 @@ import { MapView } from './MapView.jsx';
 import { AgentPanel } from './AgentPanel.jsx';
 import { NavigationPanel } from './NavigationPanel.jsx';
 import { EtaRange } from './EtaRange.jsx';
+import { SignCheck } from './SignCheck.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
 
 // Manual (non-AI) trip planner. This is also the fallback UI when the AI is unavailable.
@@ -83,7 +84,8 @@ export function TripPlanner({ geo, simulated }) {
         ) : activeRoute && (
           <button className="primary start-nav" onClick={() => setNavigating(activeRoute)}>▶ Start navigation</button>
         )}
-        <AgentPanel location={geo.position} onPreview={setAiPreview} onUseManually={loadPlan} />
+        <AgentPanel location={geo.position} onPreview={setAiPreview} onUseManually={loadPlan} driving={Boolean(navigating && navView)} />
+        <SignCheck location={geo.position} />
         <h2 className="divider"><span>or plan manually</span></h2>
         <section>
           <h3>Start</h3>

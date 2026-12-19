@@ -110,3 +110,25 @@ header .status { margin-left: auto; color: #666; font-size: 13px; }
 .disruption .primary { width: auto; margin-top: 0; }
 .sim-controls { font-size: 13px; }
 .sim-controls button { padding: 4px 8px; }
+
+/* Retrieval citations */
+.sources ul { margin: 4px 0; padding-left: 16px; font-size: 13px; }
+.sources li { margin-bottom: 4px; }
+.note-text { margin: 2px 0; }
+
+/* Sign check */
+.sign-check { margin-top: 12px; }
+.sign-check input[type=file] { margin: 6px 0; font-size: 13px; }
+.sign-preview { max-width: 100%; max-height: 180px; border-radius: 6px; margin-top: 6px; display: block; }
+.sign-check .row { align-items: center; margin-top: 6px; }
+.sign-check .warn { color: #8a5a00; }
+
+/* Voice */
+.mic { font-size: 18px; padding: 6px 12px; }
+.mic.on { background: #b3261e; color: #fff; border-color: #b3261e; }
+.listening { color: #b3261e; font-size: 13px; margin: 6px 0; }
+.did-you-mean { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+.listening .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #b3261e; margin-right: 4px; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+.driving-banner { background: #e8eefc; border-radius: 8px; padding: 8px; font-size: 13px; }
+button.big { font-size: 18px; padding: 14px; min-height: 52px; }

@@ -17,6 +17,7 @@ import { isoToLocalLabel } from '../lib/time.js';
 import { checkFeasibility } from '../services/planning.js';
 import { constraintReport } from '../services/constraints.js';
 import { predictRange } from '../services/etaModel.js';
+import { notesForPlaces } from '../services/retrieval.js';
 
 export const LIMITS = {
   maxSteps: 10,         // model turns per user message (a typical plan needs 4)
@@ -88,6 +89,7 @@ export async function runAgent(p) {
 
   const ctx = {
     maps: p.maps, prefs: p.prefs, places: convo.places, utcOffsetMin: p.utcOffsetMin ?? 0, now,
+    citations: [], lookups: 0, // retrieval (capability H): passages used in this turn, for citations in the UI
   };
 
   // Build the user turn. A tapped option is sent as a verified placeId, not free text.
@@ -99,7 +101,7 @@ export async function runAgent(p) {
   }
   convo.messages.push({ role: 'user', content: userText });
 
-  const system = { role: 'system', content: systemPrompt({ prefs: p.prefs, hasLocation: convo.places.has('current_location'), localTimeLabel: isoToLocalLabel(now().toISOString(), ctx.utcOffsetMin) }) };
+  const system = { role: 'system', content: systemPrompt({ prefs: p.prefs, hasLocation: convo.places.has('current_location'), localTimeLabel: isoToLocalLabel(now().toISOString(), ctx.utcOffsetMin), voice: p.inputMode === 'voice' }) };
   const runId = await log.startRun({ model: p.model.model, promptVersion: PROMPT_VERSION, request: redactText(userText) }).catch(() => null);
   convo.lastRunId = runId;
 
@@ -111,7 +113,11 @@ export async function runAgent(p) {
     const latencyMs = Date.now() - started;
     await log.finishRun(runId, { status: result.status, steps: trace.length, usage, latencyMs, errorCode: result.reason ?? null }).catch(() => {});
     convo.updatedAt = Date.now();
-    return { ...base, ...result, trace, usage, latencyMs };
+    let citations = [...new Map(ctx.citations.map((c) => [c.noteId, c])).values()];
+    // In a text answer, show only the notes the answer actually cites (if it cites any).
+    const cited = result.answer ? [...result.answer.matchAll(/\[(N\d{3})\]/g)].map((m) => m[1]) : [];
+    if (cited.length) citations = citations.filter((c) => cited.includes(c.noteId));
+    return { ...base, ...result, citations, retrieval: ctx.lookups ? { lookups: ctx.lookups, abstained: ctx.citations.length === 0 } : null, trace, usage, latencyMs };
   };
 
   for (let step = 1; step <= LIMITS.maxSteps; step++) {
@@ -128,9 +134,13 @@ export async function runAgent(p) {
     usage.input += res.usage.input; usage.output += res.usage.output;
     convo.messages.push(res.message);
 
-    // Plain text with no tool call: treat as a question to the user.
+    // Plain text with no tool call: an answer (after a notes lookup) or a question to the user.
     if (!res.toolCalls.length) {
-      return finish({ status: 'clarify', question: res.message.content ?? 'Could you clarify your request?', options: [] });
+      const { text, mentioned } = humanizeText(res.message.content ?? 'Could you clarify your request?', convo.places);
+      if (ctx.lookups) return finish({ status: 'answer', answer: text });
+      // A plain-text "which one?" that names places becomes a real choice (buttons + voice), not raw text.
+      const options = dedupeOptions(mentioned).map(optionView);
+      return finish({ status: 'clarify', question: options.length > 1 ? text.split('\n')[0].replace(/[:\s]+$/, '') : text, options: options.length > 1 ? options : [] });
     }
 
     let terminal = null;
@@ -151,6 +161,29 @@ export async function runAgent(p) {
     }
   }
   return finish({ status: 'fallback', reason: 'STEP_LIMIT', message: 'The plan took too many steps. Please plan this trip manually below.' });
+}
+
+// ---------- user-facing text guard ----------
+// The model must refer to places by name. If it leaks internal placeIds into text the user sees or hears,
+// replace them with names; if a plain-text reply lists places, turn it into a proper choice with buttons.
+const GOOGLE_ID = /\bChIJ[\w-]{10,}\b/g;
+export function humanizeText(text, places) {
+  if (!text) return { text, mentioned: [] };
+  const mentioned = [];
+  let out = text;
+  for (const [id, p] of places) {
+    if (id === 'current_location' || !out.includes(id)) continue;
+    mentioned.push(p);
+    out = out.split(id).join(p.address ? `${p.name} (${p.address})` : p.name);
+  }
+  out = out.replace(GOOGLE_ID, 'a place').replace(/\(placeId[^)]*\)/gi, '');
+  return { text: out.replace(/[ \t]{2,}/g, ' ').trim(), mentioned };
+}
+const optionView = (p) => ({ placeId: p.placeId, name: p.name, address: p.address ?? null, dataSource: p.source });
+function dedupeOptions(list) {
+  const out = [];
+  for (const o of list) if (!out.some((k) => k.placeId === o.placeId || (k.lat != null && Math.abs(k.lat - o.lat) < 0.0005 && Math.abs(k.lng - o.lng) < 0.0007))) out.push(o);
+  return out;
 }
 
 /** Validate and execute one tool call. Never throws. */
@@ -179,7 +212,8 @@ async function executeCall(call, ctx, convo) {
     try {
       const out = await tool.run(args, ctx);
       if (call.name === 'ask_clarification') {
-        return { status: 'ok', attempts, args, terminal: true, modelView: { asked: true }, result: { status: 'clarify', question: out.question, options: out.options } };
+        const opts = dedupeOptions(out.options.map((o) => ({ ...o, ...(ctx.places.get(o.placeId) ?? {}) }))).map(optionView);
+        return { status: 'ok', attempts, args, terminal: true, modelView: { asked: true }, result: { status: 'clarify', question: humanizeText(out.question, ctx.places).text, options: opts } };
       }
       if (call.name === 'propose_plan') {
         const plan = await finalizePlan(out, ctx, convo);
@@ -200,6 +234,7 @@ async function finalizePlan(out, ctx, convo) {
   const { route, feasibility, dest, wps } = computed;
   const plan = {
     summary: out.summary,
+    summaryText: humanizeText(out.summary, ctx.places).text,
     objective: out.objective,
     arriveBy: computed.arriveBy ?? null,
     origin: computed.origin,
@@ -230,6 +265,8 @@ async function finalizePlan(out, ctx, convo) {
     remainingDriveS: route.durationS, dwellS: feasibility.dwellS, staticDurationS: route.staticDurationS, routeDurationS: route.durationS,
     trafficAware: route.trafficAware, now: ctx.now(), utcOffsetMin: ctx.utcOffsetMin, arriveBy: computed.arriveBy,
   });
+  // Local tips for the places in the plan, attached by the server (retrieval; untrusted text, shown with source and date).
+  plan.localNotes = notesForPlaces([dest.name, ...plan.waypoints.map((w) => w.name)], ctx.now());
   plan.explanation = matches ? [...opt.explanation] : [];
   if (!matches && directRoute) plan.explanation.push(`The stops add ${Math.max(0, Math.round((route.durationS - directRoute.durationS) / 60))} min of driving compared with going straight to ${dest.name}.`);
   if (matches && opt.rejected.length) plan.rejected = opt.rejected.slice(0, 6);
@@ -261,7 +298,7 @@ function proposedResult(plan) {
   const place = (p) => ({ placeId: p.placeId, label: p.name, address: p.address ?? null, lat: p.lat, lng: p.lng, source: p.source, category: p.category ?? null, dwellMin: p.dwellMin ?? null, priority: p.priority ?? null });
   return {
     status: 'proposed',
-    summary: plan.summary,
+    summary: plan.summaryText ?? plan.summary,
     plan: {
       objective: plan.objective,
       arriveBy: plan.arriveBy,
@@ -273,6 +310,7 @@ function proposedResult(plan) {
     feasibility: plan.feasibility,
     alternatives: plan.alternatives,
     etaRange: plan.etaRange ?? null,
+    localNotes: plan.localNotes ?? [],
     constraints: plan.constraints ?? [],
     explanation: plan.explanation ?? [],
     rejected: plan.rejected ?? [],

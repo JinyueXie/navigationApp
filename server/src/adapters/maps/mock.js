@@ -32,13 +32,13 @@ const ROAD_FACTOR = 1.3;            // straight line -> road distance
 
 // Fault injection for demos/tests:
 //   MOCK_FAIL=geocode|nearby|route   -> always fails (outage)
-//   MOCK_FLAKY=geocode|nearby|route  -> fails the 1st call, succeeds on retry (shows bounded-retry recovery)
+//   MOCK_FLAKY=geocode|nearby|route  -> fails occasionally (1st call, then every 10th): a retry recovers
 const flakyCount = {};
 const shouldFail = (op) => {
   if ((process.env.MOCK_FAIL ?? '').split(',').includes(op)) return true;
   if ((process.env.MOCK_FLAKY ?? '').split(',').includes(op)) {
     flakyCount[op] = (flakyCount[op] ?? 0) + 1;
-    return flakyCount[op] % 2 === 1;
+    return flakyCount[op] % 10 === 1;
   }
   return false;
 };

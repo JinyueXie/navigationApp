@@ -22,6 +22,8 @@ export function createApp() {
   }));
   app.use(helmet());
   app.use(cors({ origin: config.CORS_ORIGIN.split(','), allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'] }));
+  app.use('/api/vision', express.json({ limit: '6mb' })); // photos only; everything else stays small
+  app.use('/api/voice', express.json({ limit: '3mb' }));  // short voice recordings
   app.use(express.json({ limit: '50kb' }));
   app.use(rateLimit({ windowMs: 60_000, limit: 300, standardHeaders: 'draft-7', legacyHeaders: false }));
 

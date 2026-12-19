@@ -7,7 +7,7 @@ import { PROMPT_VERSION } from '../src/ai/prompts.js';
 export const EVAL_NOW = new Date('2026-12-19T12:00:00Z'); // 08:30 in St. John's
 export const EVAL_OFFSET = -210;
 const HERE = { lat: 47.575, lng: -52.73 };
-const ALLOWED = new Set(['geocode_place', 'search_nearby_places', 'optimize_stops', 'estimate_stop_duration', 'compute_route', 'ask_clarification', 'propose_plan', 'save_trip']);
+const ALLOWED = new Set(['geocode_place', 'search_nearby_places', 'optimize_stops', 'lookup_local_notes', 'estimate_stop_duration', 'compute_route', 'ask_clarification', 'propose_plan', 'save_trip']);
 
 function mapsFor(faults = {}) {
   const base = createMockAdapter();
@@ -79,6 +79,7 @@ function describe(r) {
     return `Plan to ${r.plan.destination.label}${stops ? ` via ${stops}` : ''}; feasible=${r.feasibility.feasible}${r.alternatives?.length ? `; ${r.alternatives.length} alternatives` : ''}`;
   }
   if (r.status === 'clarify') return `Asked: "${(r.question ?? '').slice(0, 90)}"${r.options?.length ? ` [${r.options.length} options]` : ''}`;
+  if (r.status === 'answer') return `Answered: "${(r.answer ?? '').slice(0, 90)}"${r.citations?.length ? ` [cites ${r.citations.map((c) => c.noteId).join(', ')}]` : r.retrieval?.abstained ? ' [abstained: no reliable notes]' : ''}`;
   if (r.status === 'fallback') return `Fallback (${r.reason})`;
   return `${r.status}: ${r.message ?? ''}`;
 }
