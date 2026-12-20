@@ -7,6 +7,16 @@ const words = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9' ]/g, ' ').
 // "confirm", "confirm the route", "yes, confirm it", "save the trip please"… (an explicit word is still required: a bare "yes" does not save).
 // Also "OK, let's confirm", "alright, go ahead and confirm it", "I confirm", "yes I want to save the trip".
 const CONFIRM = /^(?:(?:yes|ok|okay|alright|all right|sure|please|right) )*(?:(?:let's|lets|let us|go ahead and|i|i want to|i'd like to|please) )?(?:confirm|confirmed|save)(?: (?:it|that|this|the trip|the route|the plan|route|trip|plan))?(?: (?:please|now))?$/;
+// Also short phrasings built only from a confirm word and filler: "confirm change" (the button's own words),
+// "okay, confirm the change, and…", "apply it", "accept the new route". Found in user testing: "Confirm change."
+// was sent to the planner as a new request, so nothing changed. Any other word ("not", a place, "add") keeps it a request.
+const CONFIRM_VERBS = new Set(['confirm', 'confirmed', 'save', 'apply', 'accept']);
+const CONFIRM_FILLER = new Set(("yes yeah yep ok okay alright all right sure please right so um uh well let's lets let us go ahead and " +
+  "i i'd want to like do the it that this my trip route plan change changes new update updated now thanks thank you").split(' '));
+export const isConfirmPhrase = (norm) => {
+  const w = norm.split(' ').filter(Boolean);
+  return CONFIRM.test(norm) || (w.length > 0 && w.length <= 8 && w.some((x) => CONFIRM_VERBS.has(x)) && w.every((x) => CONFIRM_VERBS.has(x) || CONFIRM_FILLER.has(x)));
+};
 const CANCEL = /^(cancel|stop|never mind|nevermind|no thanks)$/;
 // Answer to "Do you want to start navigation?"
 const YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|go|go ahead|do it|please do|let's go|lets go|start|start it|start now|yes please|sure thing)(?: (?:please|start|start it|start navigation|start the navigation|let's go|go))?(?: please)?$/;
@@ -39,7 +49,7 @@ export function interpret(heard, result, { awaiting = null, planPending = false 
   if (/^(repeat|say (that|it) again|what)$/.test(norm)) return { action: 'repeat' };
 
   // Consequential action: saving requires an explicit, clearly heard "confirm" while a plan is waiting.
-  if (CONFIRM.test(norm)) {
+  if (isConfirmPhrase(norm)) {
     if (result?.status !== 'proposed' && !planPending) return { action: 'ask_again', reason: 'There is no plan to confirm yet.' };
     if (conf < CONFIRM_MIN_CONFIDENCE) return { action: 'ask_again', reason: 'I did not catch that clearly. Say "confirm" again, or tap Confirm.' };
     return { action: 'confirm' };
@@ -123,6 +133,7 @@ export function spokenReply(result, { driving = false } = {}) {
         const options = opts.length ? ` Your options: ${opts.map((o, i) => `${i + 1}, ${o}`).join('. ')}.` : '';
         return `This plan cannot meet your deadline: ${clean(result.feasibility.reason)}.${options} Tell me what to change, for example "skip the coffee", or say "confirm" to keep this plan.`;
       }
+      if (result.revisesActiveRoute) return `${summary} Say "confirm" to change the route${driving ? '' : ', or tap Confirm change'}.`;
       return `${summary} Say "confirm" to save it${driving ? '' : ', or tap Confirm'}.`;
     }
     case 'answer': return clean(result.answer);

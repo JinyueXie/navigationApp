@@ -115,3 +115,13 @@ test('constraint conflict is explained out loud: the reason and the options', ()
     alternatives: [{ label: 'Keep all stops and arrive about 22 min later (1:37 PM)' }, { label: 'Skip Lakeside Pharmacy: still late (ETA 1:25 PM)' }] };
   expect(spokenReply(late)).toBe('This plan cannot meet your deadline: Misses the deadline by 22 min (driving 10 min + stops 30 min). Your options: 1, Keep all stops and arrive about 22 min later (1:37 PM). 2, Skip Lakeside Pharmacy: still late (ETA 1:25 PM). Tell me what to change, for example "skip the coffee", or say "confirm" to keep this plan.');
 });
+
+test('found in user testing: "Confirm change" (the button\'s words) confirms by voice; other requests do not', () => {
+  for (const t of ['Confirm change.', 'Okay, confirm change, and...', 'Yes, confirm the change please', 'apply it', 'accept the new route', 'OK confirm the changes now']) {
+    expect(interpret({ transcript: t, confidence: 0.9 }, proposed)).toEqual({ action: 'confirm' });
+  }
+  for (const t of ["don't confirm", 'confirm it but add a coffee first', 'change the route to Avalon Mall', 'no']) {
+    expect(interpret({ transcript: t, confidence: 0.9 }, proposed).action).not.toBe('confirm');
+  }
+  expect(spokenReply({ ...proposed, revisesActiveRoute: true }, { driving: true })).toMatch(/Say "confirm" to change the route\.$/);
+});

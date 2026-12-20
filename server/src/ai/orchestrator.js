@@ -21,6 +21,7 @@ import { notesForPlaces } from '../services/retrieval.js';
 import { planScenic } from '../services/scenic.js';
 import { GOALS, effectiveGoal, goalLine, lowestEnergyRoute, priorityFromWords, STOP_CATEGORIES } from '../services/routeGoal.js';
 import { costOf, routeOpts } from './tools.js';
+import { isConfirmPhrase } from './confirmPhrase.js';
 
 export const LIMITS = {
   maxSteps: 10,         // model turns per user message (a typical plan needs 4)
@@ -104,6 +105,12 @@ export async function runAgent(p) {
   if (!convo.originalRequest) convo.originalRequest = p.message;
 
   const base = { conversationId: convo.id, activePreferences: p.prefs };
+  // "Confirm (change)" while a plan is waiting: never sent to the model (it could claim a change that was not made).
+  // The waiting plan is returned as is, marked so the client applies it through the Confirm endpoint.
+  if (convo.pending && !p.selectedPlaceId && isConfirmPhrase(p.message)) {
+    await saveConversation(convo);
+    return { ...base, ...proposedResult(convo.pending), confirmRequested: true, citations: [], retrieval: null, trace: [], usage: { input: 0, output: 0 }, latencyMs: Date.now() - started };
+  }
   if (!p.model) { await saveConversation(convo); return { ...base, status: 'fallback', reason: 'AI_DISABLED', message: 'The AI planner is not available. Please plan your trip manually below.' }; }
 
   // Origin comes from the device, never from the model.

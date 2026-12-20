@@ -109,6 +109,15 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
       });
       setConvId(r.conversationId);
       convIdRef.current = r.conversationId;
+      if (r.confirmRequested) {
+        // "Confirm change" typed or said while a plan was waiting: the server returned that plan unchanged, without
+        // asking the model. Apply it exactly as the Confirm button does.
+        setResult(r); resultRef.current = r; setLastPlan(r); lastPlanRef.current = r; savedRef.current = false; setText('');
+        const key = crypto.randomUUID(); setConfirmKey(key); confirmKeyRef.current = key;
+        const spoken = voiceTurn.current;
+        voiceTurn.current = false;
+        return await confirm(spoken);
+      }
       setResult(r); onActive(true);
       if (r.status === 'proposed') { setLastPlan(r); lastPlanRef.current = r; savedRef.current = false; }
       resultRef.current = r;

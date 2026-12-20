@@ -205,7 +205,7 @@ test('a simulated closure can be removed; arriving ends navigation and "Done" st
   await expect(page.getByRole('button', { name: '▶ Start navigation' })).toHaveCount(0);
 });
 
-test('while planning (not driving): ask the AI to change the manual plan -> confirm -> the changed plan is the one you navigate', async ({ page, user }) => {
+test('while planning (not driving): ask the AI to change the manual plan -> type "confirm change" -> the changed plan is the one you navigate', async ({ page, user }) => {
   const agent = page.locator('section.agent');
   await page.getByPlaceholder('e.g. Avalon Mall').fill('Avalon Mall');
   await page.getByPlaceholder('e.g. Avalon Mall').press('Enter');
@@ -218,7 +218,10 @@ test('while planning (not driving): ask the AI to change the manual plan -> conf
   await expect(agent.getByText('This changes your current plan.')).toBeVisible();
   await expect(agent.locator('ol.plan-stops')).toContainText(/Current location[\s\S]*Pharmacy[\s\S]*Avalon Mall/);
   await expect(page.locator('section.summary')).toContainText('A change to this plan is proposed above');
-  await agent.getByRole('button', { name: 'Confirm change' }).click();
+  // Saying or typing the button's words applies the change too (found in user testing: the model replied
+  // "your trip is set" but nothing changed).
+  await agent.getByRole('textbox').fill('Okay, confirm change');
+  await agent.getByRole('button', { name: /Plan trip|Update plan|Send/ }).click();
   await expect(agent.getByText('Plan updated — saved to history.')).toBeVisible();
   await expect(page.locator('section.summary')).toHaveCount(0);   // the manual plan was replaced by the changed one
 

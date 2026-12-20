@@ -475,3 +475,33 @@ describe('user-facing text never shows internal placeIds (user report: "1. ChIJM
     expect(model.calls[0][0].content).toMatch(/NEVER write a placeId in text for the user/);
   });
 });
+
+describe('Found in user testing: "Confirm change" said while a change is waiting', () => {
+  const proposeChange = () => createScriptedAdapter([
+    { tool: 'geocode_place', args: { query: 'Avalon Mall' } },
+    { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Straight to Avalon Mall.' } },
+    { content: 'Your trip is set to Avalon Mall.' }, // what the model said before the fix, although nothing was saved
+  ]);
+
+  test('is never sent to the model: the waiting plan comes back marked for the Confirm endpoint', async () => {
+    const model = proposeChange();
+    const r1 = await run(model, { message: 'Take me to Avalon Mall' });
+    expect(r1.status).toBe('proposed');
+    for (const said of ['Confirm change.', 'Okay, confirm change, and...', 'confirm the change please', 'apply it']) {
+      const callsBefore = model.calls.length;
+      const r = await run(model, { conversationId: r1.conversationId, message: said });
+      expect(model.calls.length).toBe(callsBefore); // no model call, no cost, no invented "done"
+      expect(r).toMatchObject({ status: 'proposed', confirmRequested: true, summary: r1.summary });
+      expect(r.plan).toEqual(r1.plan);
+    }
+  });
+
+  test('a request that only mentions confirming, or a confirm before any plan, still goes to the model', async () => {
+    const model = proposeChange();
+    const r1 = await run(model, { message: 'Take me to Avalon Mall' });
+    const r2 = await run(model, { conversationId: r1.conversationId, message: 'confirm it but add a coffee first' });
+    expect(r2.confirmRequested).toBeUndefined();
+    const fresh = await run(createScriptedAdapter([{ content: 'Where do you want to go?' }]), { message: 'confirm' });
+    expect(fresh.confirmRequested).toBeUndefined();
+  });
+});
