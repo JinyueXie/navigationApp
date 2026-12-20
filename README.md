@@ -18,9 +18,9 @@ Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (ve
 | **J. Security**: untrusted-data tagging, no dangerous tools, output validation, least-privilege DB, **rate limits and daily quotas by cost tier** (AI, voice, vision, maps) | **Untrusted place content** | `tools.js`, `middleware/rateLimits.js`, `docs/SECURITY.md` |
 | **Accounts & auth**: email + password (scrypt), email confirmation, 15-min access + rotating refresh tokens (HttpOnly cookie) with stolen-token detection, multi-device sign-out, password reset, lockout + anti-enumeration, optional TOTP two-step + recovery codes, admin disable/sign-out, security audit log | — (security) | `services/authService.js`, `routes/auth.js`, `routes/admin.js`, `Login.jsx`, `Security.jsx`, `Admin.jsx` |
 | AI timeout / error / provider outage → manual fallback, input kept | **Provider/model outage** | `orchestrator.js`, `AgentPanel.jsx` |
-| **I. Evaluation suite**: 34 cases (incl. adversarial, unseen, a mid-trip change, budget, scenic and usual destinations), scripted + real-model runs (both 34/34), metrics, CI regression; 5 Playwright browser journeys | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
+| **I. Evaluation suite**: 35 cases (incl. adversarial, unseen, a mid-trip change, budget, scenic and usual destinations), scripted + real-model runs (both 35/35), metrics, CI regression; 6 Playwright browser journeys | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
 | Live navigation: GPS or simulated drive, off-route detection (with jitter guard), reroute, ETA refresh, arrival | — (baseline) | `navigation.js`, `NavigationPanel.jsx` |
-| **D. Memory & personalization**: explicit preferences (inspect, edit, delete one / all) applied to AI and manual routes with an applied / not-applied note; **usual destinations** ("Home", "Work": verified places you save; "take me home" uses them, no guessing when none is saved); only the saved places a request mentions reach the AI; session context separate; nothing inferred | **Personalization control** | `Preferences.jsx`, `services/savedPlaces.js`, `routes/agent.js` |
+| **D. Memory & personalization**: explicit preferences (inspect, edit, delete one / all) applied to AI and manual routes with an applied / not-applied note; **usual destinations** ("Home", "Work": verified places you save; "take me home", "my workplace", "grandma's" find them, no guessing when none is saved); only the saved places a request mentions reach the AI; session context separate; nothing inferred | **Personalization control** | `Preferences.jsx`, `services/savedPlaces.js`, `routes/agent.js` |
 | **F. Disruptions**: **real** weather for St. John's from Open-Meteo (conditions) and Environment Canada (official alerts), keyless, tagged `provider` / verified; **real road closures / roadwork from 511 NL** (keyless Open511 OGC API, or the keyed API if a key is set; tagged `provider` / verified, cached in PostgreSQL), **simulated** road closures / congestion and **user-reported** events tagged unverified (all stored in PostgreSQL, so they survive a restart); events ahead detected during navigation, impact vs bypass (or extra-time advice for area-wide weather), recommendation with labelled evidence, user decides; offline → "weather unavailable", navigation keeps working | **Disruption and uncertainty** | `services/weather.js`, `adapters/weather/`, `disruptions.js`, `NavigationPanel.jsx` |
 | **H. Retrieval**: curated local notes (entrances, accessible parking, EV chargers), cited answers [N001], abstains on missing or stale evidence, notes treated as untrusted | **Untrusted place content** | `retrieval.js`, `knowledge/notes.json` |
 | **G. Photo of a sign**: vision model transcribes a parking sign / road notice into structured rules with confidence; server decides "allowed / not allowed / unclear" for the time; always asks to confirm; can report a closure as unverified | — | `routes/vision.js`, `signs.js`, `SignCheck.jsx` |
@@ -69,7 +69,7 @@ Without an OpenAI key the app runs in manual mode, which is also the AI fallback
 ```bash
 cd server
 npm test               # 168 tests: unit (planning, geo, navigation, place resolution, auth crypto), orchestrator scenarios, API + auth + real PostgreSQL, eval gate
-npm run eval           # 34 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
+npm run eval           # 35 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
 npm run eval:openai    # same cases with the real model (a few cents) -> adds a column to docs/EVAL_RESULTS.md
 npm run ai:smoke       # one real-model run with the full trace (simulated maps)
 npm run maps:check     # checks the configured maps provider (geocode, nearby, route)
@@ -80,7 +80,7 @@ Browser end-to-end tests (Playwright; simulated maps + a keyless scripted model,
 ```bash
 cd client
 npx playwright install chromium   # once
-npm run test:e2e                  # 5 key journeys; starts its own API (:4100) and web app (:5174); busy ports: set E2E_API_PORT / E2E_WEB_PORT
+npm run test:e2e                  # 6 key journeys; starts its own API (:4100) and web app (:5174); busy ports: set E2E_API_PORT / E2E_WEB_PORT
 ```
 Integration tests need the database and `DATABASE_URL`. GitHub Actions runs everything on every push: unit + integration tests, then the E2E job (Playwright report uploaded on failure).
 
