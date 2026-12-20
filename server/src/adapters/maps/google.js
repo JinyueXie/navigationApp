@@ -7,6 +7,18 @@ const TIMEOUT_MS = 6000;
 // Google fuel types -> app fuel types
 const FUEL = { REGULAR_UNLEADED: 'regular', MIDGRADE: 'midgrade', PREMIUM: 'premium', SP91: 'regular', SP95: 'premium', SP98: 'premium', DIESEL: 'diesel', TRUCK_DIESEL: 'diesel', E85: 'e85', LPG: 'lpg' };
 
+// Primary place types (Places API (New), table A) that count as each stop category.
+export const PRIMARY_TYPES = {
+  gas_station: ['gas_station'],
+  cafe: ['cafe', 'coffee_shop'],
+  pharmacy: ['pharmacy', 'drugstore'],
+  grocery_store: ['grocery_store', 'supermarket'],
+  restaurant: ['restaurant'],
+  parking: ['parking'],
+  shopping_mall: ['shopping_mall'],
+  electric_vehicle_charging_station: ['electric_vehicle_charging_station'],
+};
+
 export function createGoogleAdapter({ apiKey }) {
   async function call(url, { method = 'GET', body, fieldMask } = {}) {
     const headers = { 'Content-Type': 'application/json' };
@@ -56,15 +68,20 @@ export function createGoogleAdapter({ apiKey }) {
     },
 
     async searchNearby({ category, near, radiusM = 5000, limit = 5 }) {
-      const body = {
-        includedTypes: [category],
+      // Match what the place mainly IS (its primary type): "includedTypes" also matches secondary types, which
+      // returned e.g. a marketing office tagged "cafe" as a coffee stop. Close synonyms are included; only if
+      // nothing is found does it fall back to the broader secondary-type match.
+      const base = {
         maxResultCount: limit,
         // Nearest first. Google's default (POPULARITY) returns a popular store anywhere in the circle,
         // which hides the one that is actually on the way.
         rankPreference: 'DISTANCE',
         locationRestriction: { circle: { center: { latitude: near.lat, longitude: near.lng }, radius: radiusM } },
       };
-      const data = await call('https://places.googleapis.com/v1/places:searchNearby', { method: 'POST', body, fieldMask: PLACE_FIELDS });
+      const search = (types) => call('https://places.googleapis.com/v1/places:searchNearby', { method: 'POST', body: { ...base, ...types }, fieldMask: PLACE_FIELDS });
+      let data = null;
+      try { data = await search({ includedPrimaryTypes: PRIMARY_TYPES[category] ?? [category] }); } catch { data = null; }
+      if (!data?.places?.length) data = await search({ includedTypes: [category] });
       return (data.places ?? []).map(toPlace)
         .map((p) => ({ ...p, distanceM: Math.round(haversine(near, p)) }))
         .sort((a, b) => a.distanceM - b.distanceM);
@@ -90,15 +107,18 @@ export function createGoogleAdapter({ apiKey }) {
       const r = data.routes?.[0];
       if (!r) throw upstream('No route found between these points');
       const secs = (s) => parseInt(String(s ?? '0').replace('s', ''), 10);
+      // Google omits zero values (proto3 JSON): a 0 m route or leg (e.g. a round trip's direct "start = end" baseline,
+      // or a stop at the start point) has no distanceMeters field. That is 0, not malformed data.
+      const metres = (m) => (m == null ? 0 : m);
       return {
         provider: 'google',
         source: 'provider',
         trafficAware: true,
-        distanceM: r.distanceMeters,
+        distanceM: metres(r.distanceMeters),
         durationS: secs(r.duration),
         staticDurationS: secs(r.staticDuration),
         polyline: r.polyline.encodedPolyline,
-        legs: (r.legs ?? []).map((l) => ({ distanceM: l.distanceMeters, durationS: secs(l.duration) })),
+        legs: (r.legs ?? []).map((l) => ({ distanceM: metres(l.distanceMeters), durationS: secs(l.duration) })),
       };
     },
   };

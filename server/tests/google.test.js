@@ -24,11 +24,37 @@ test('text search: Places API (New), key in header, field mask, location bias; n
   expect(p).toMatchObject({ provider: 'google', placeId: 'g-avalon', name: 'Avalon Mall', lat: 47.5617, source: 'provider' });
 });
 
-test('nearby search: includedTypes + circle; results sorted by distance', async () => {
+test('nearby search: primary types + circle; results sorted by distance', async () => {
   const r = await g.searchNearby({ category: 'gas_station', near: here, radiusM: 5000, limit: 3 });
-  expect(calls.at(-1).body).toMatchObject({ includedTypes: ['gas_station'], maxResultCount: 3, locationRestriction: { circle: { radius: 5000 } } });
+  expect(calls.at(-1).body).toMatchObject({ includedPrimaryTypes: ['gas_station'], maxResultCount: 3, locationRestriction: { circle: { radius: 5000 } } });
+  expect(calls.at(-1).body.includedTypes).toBeUndefined();
   expect(r.map((x) => x.name)).toEqual(['Near Gas', 'Far Gas']);
   expect(r[0].distanceM).toBeLessThan(200);
+});
+
+test('nearby search: a coffee stop must mainly be a cafe or coffee shop; falls back to secondary types only when none', async () => {
+  const real = global.fetch;
+  const bodies = [];
+  global.fetch = async (url, opts) => {
+    const body = JSON.parse(opts.body); bodies.push(body);
+    const places = body.includedPrimaryTypes ? [] : [place('g-cafe', 'Corner Cafe', 47.576, -52.731, { types: ['cafe'] })];
+    return { ok: true, status: 200, json: async () => ({ places }) };
+  };
+  try {
+    const r = await g.searchNearby({ category: 'cafe', near: here });
+    expect(bodies[0].includedPrimaryTypes).toEqual(['cafe', 'coffee_shop']);
+    expect(bodies[1].includedTypes).toEqual(['cafe']);
+    expect(r.map((x) => x.name)).toEqual(['Corner Cafe']);
+  } finally { global.fetch = real; }
+});
+
+test('routes: a zero-length route or leg (Google omits distanceMeters) is 0 m, not malformed', async () => {
+  const real = global.fetch;
+  global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ routes: [{ duration: '0s', polyline: { encodedPolyline: '_p~iF~ps|U' }, legs: [{ duration: '0s' }] }] }) });
+  try {
+    const r = await g.computeRoute({ origin: here, destination: here });
+    expect(r).toMatchObject({ distanceM: 0, durationS: 0, legs: [{ distanceM: 0, durationS: 0 }] });
+  } finally { global.fetch = real; }
 });
 
 test('routes: current location sent as coordinates, Google places by placeId; durations parsed', async () => {
