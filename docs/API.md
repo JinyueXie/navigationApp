@@ -85,7 +85,8 @@ Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIR
 | DELETE | `/disruptions/:id` | Remove one of the user's own simulated / reported events (`204`; `404` if it is not theirs or already gone). 511 NL and weather events cannot be removed |
 | POST | `/disruptions/simulate` | Demo: `{type, position, polyline, aheadM?}` → places a **simulated** event on the route ahead (`201`) |
 | POST | `/disruptions/report` | `{type, location, note?}` → a user-reported event, stored as **unverified** (`201`) |
-| POST | `/disruptions/:id/evaluate` | `{position, destination, waypoints?, polyline, routeDurationS, remainingDriveS, remainingDwellS?, utcOffsetMin}` → impact on the current route, best bypass (re-routed by the provider), evidence and a recommendation; the user decides |
+| POST | `/disruptions/:id/evaluate` | `{position, destination, waypoints?, polyline, routeDurationS, remainingDriveS, remainingDwellS?, utcOffsetMin}` → impact on the current route, best bypass (re-routed by the provider; it must avoid **every** active closure, not only this one), evidence and a recommendation; the user decides |
+| POST | `/navigation/reroute` | `{position, destination, waypoints?, utcOffsetMin}` → `{route, avoidedClosures, blocked}`: recalculation from the current position (off route) around every active closure (yours and 511 NL); `blocked: true` if no route avoids them all |
 | GET | `/voice/status` | Whether server speech-to-text is configured, and the model |
 | POST | `/voice/transcribe` | `{audio (base64 16 kHz mono WAV, ≤ ~2 MB), hints?}` → `{text, model, audioStored: false}` (voice rate tier) |
 | POST | `/vision/sign` | `{image (data URL: JPEG/PNG/WebP, ≤ ~4 MB), hint?, at?, utcOffsetMin}` → transcription + deterministic interpretation (vision rate tier) |
