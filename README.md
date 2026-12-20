@@ -18,7 +18,7 @@ Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (ve
 | **J. Security**: untrusted-data tagging, no dangerous tools, output validation, least-privilege DB, **rate limits and daily quotas by cost tier** (AI, voice, vision, maps) | **Untrusted place content** | `tools.js`, `middleware/rateLimits.js`, `docs/SECURITY.md` |
 | **Accounts & auth**: email + password (scrypt; typed twice when creating or resetting it), email confirmation, 15-min access + rotating refresh tokens (HttpOnly cookie) with stolen-token detection, multi-device sign-out, password reset, lockout + anti-enumeration, optional TOTP two-step set up by **QR code** (drawn in the browser) + recovery codes, admin disable/sign-out, security audit log | — (security) | `services/authService.js`, `routes/auth.js`, `routes/admin.js`, `Login.jsx`, `Security.jsx`, `Admin.jsx` |
 | AI timeout / error / provider outage → manual fallback, input kept | **Provider/model outage** | `orchestrator.js`, `AgentPanel.jsx` |
-| **I. Evaluation suite**: 35 cases (incl. adversarial, unseen, a mid-trip change, budget, scenic and usual destinations), scripted + real-model runs (both 35/35), metrics, CI regression; 10 Playwright browser journeys | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
+| **I. Evaluation suite**: 35 cases (incl. adversarial, unseen, a mid-trip change, budget, scenic and usual destinations), scripted + real-model runs (both 35/35), metrics, CI regression; 11 Playwright browser journeys | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
 | Live navigation: GPS or simulated drive, off-route detection (with jitter guard), reroute, ETA refresh, arrival | — (baseline) | `navigation.js`, `NavigationPanel.jsx` |
 | **D. Memory & personalization**: explicit preferences (inspect, edit, delete one / all) applied to AI and manual routes with an applied / not-applied note; **usual destinations** ("Home", "Work": verified places you save; "take me home", "my workplace", "grandma's" find them, no guessing when none is saved); only the saved places a request mentions reach the AI; session context separate; nothing inferred | **Personalization control** | `Preferences.jsx`, `services/savedPlaces.js`, `routes/agent.js` |
 | **F. Disruptions**: **real** weather for St. John's from Open-Meteo (conditions) and Environment Canada (official alerts), keyless, tagged `provider` / verified; **real road closures / roadwork from 511 NL** (keyless Open511 OGC API, or the keyed API if a key is set; tagged `provider` / verified, cached in PostgreSQL), **simulated** road closures / congestion and **user-reported** events tagged unverified (all stored in PostgreSQL, so they survive a restart); events ahead detected during navigation, impact vs bypass (or extra-time advice for area-wide weather), recommendation with labelled evidence, user decides; offline → "weather unavailable", navigation keeps working | **Disruption and uncertainty** | `services/weather.js`, `adapters/weather/`, `disruptions.js`, `NavigationPanel.jsx` |
@@ -26,7 +26,7 @@ Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (ve
 | **G. Photo of a sign**: vision model transcribes a parking sign / road notice into structured rules with confidence; server decides "allowed / not allowed / unclear" for the time; always asks to confirm; can report a closure as unverified | — | `routes/vision.js`, `signs.js`, `SignCheck.jsx` |
 | **C. Voice (prototype)**: turn-based listening (mic closes at end of speech, reopens only for an answer), voice-activity detection, spoken "confirm" → "start navigation?" → "yes" starts it, OpenAI transcription with place-name hints, barge-in (talk over the assistant to interrupt), "did you say…?", choose by name or "number two", saving needs a spoken "confirm"; touch alternative always available; **driving mode** hides typing and details while navigating | **Mid-trip change** (by voice) | `useVoice.js`, `routes/voice.js`, `voiceIntent.js` |
 | **E. ETA range (prototype)**: likely arrival + range + confidence + uncertainty drivers + deadline risk, from a model fitted on a reproducible simulated dataset | **Disruption and uncertainty** | `etaModel.js`, `EtaRange.jsx` |
-| Trip history with delete one / delete all / retention setting | — (baseline) | `History.jsx` |
+| Trip history: **Open** a past trip (route recalculated with current traffic, then navigate it; changes revise that trip), delete one / delete all / retention setting | — (baseline) | `History.jsx`, `TripPlanner.jsx` |
 
 All seven acceptance scenarios are demonstrated, and all ten capabilities A–J have a working implementation (C and E as labelled prototypes); see `docs/AI_DESIGN.md` §9.
 
@@ -80,7 +80,7 @@ Browser end-to-end tests (Playwright; simulated maps + a keyless scripted model,
 ```bash
 cd client
 npx playwright install chromium   # once
-npm run test:e2e                  # 10 key journeys; starts its own API (:4100) and web app (:5174); busy ports: set E2E_API_PORT / E2E_WEB_PORT
+npm run test:e2e                  # 11 key journeys; starts its own API (:4100) and web app (:5174); busy ports: set E2E_API_PORT / E2E_WEB_PORT
 ```
 Integration tests need the database and `DATABASE_URL`. GitHub Actions runs everything on every push: unit + integration tests, then the E2E job (Playwright report uploaded on failure).
 
@@ -147,6 +147,7 @@ docs/                 architecture, AI design, security, evaluation, database, A
     - the constraint-conflict request without a destination ("visit gas, pharmacy and coffee, and arrive in 20 minutes") failing as "malformed data" with real Google routes, and voice that did not explain the conflict, missed "OK, let's confirm" / "let's go", and heard its own replies
     - no gas stop found when accessible parking was required: Google reports it for almost no gas station, and at a gas station it describes the store's parking stalls, not the pumps
     - the saved *Default route goal* was only a hint to the model ("lowest energy" gave the same route as "fastest"), and the model marked the same stop required in one run and optional in the next, so "fewest stops" could drop a stop you asked for
+    - a saved plan was lost after visiting another tab (the planner was unmounted, which also ended navigation); now the planner stays mounted, and a trip can be reopened from History
 
     Each one was fixed and given a regression test (see `docs/AI_DESIGN.md` §7).
   - I ran the test suites, the evaluation suite and the real-model evaluation (35/35, cost about $0.24 a run).
