@@ -2,10 +2,12 @@
 // Starts its own API (port 4100) and web app (port 5174), so it never touches a dev server you have running.
 // No API keys: simulated maps (MAPS_PROVIDER=mock) and the keyless scripted model (AI_PROVIDER=e2e-scripted).
 // Needs PostgreSQL: DATABASE_URL from the environment, else from server/.env (e.g. `docker compose up -d db`).
+import crypto from 'node:crypto';
 import { defineConfig, devices } from '@playwright/test';
 
 // Override with E2E_API_PORT / E2E_WEB_PORT if these ports are busy (e.g. a Playwright UI session is open).
 const API_PORT = Number(process.env.E2E_API_PORT ?? 4100);
+const E2E_AUTH_KEY = crypto.randomBytes(32).toString('base64');
 const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 5174);
 
 export default defineConfig({
@@ -48,6 +50,8 @@ export default defineConfig({
         GOOGLE_MAPS_API_KEY: '',
         CORS_ORIGIN: `http://localhost:${WEB_PORT}`,
         APP_BASE_URL: `http://localhost:${WEB_PORT}`,
+        AUTH_SECRET_KEY: E2E_AUTH_KEY,           // a throwaway key per run, so two-step verification works in CI too
+        REQUIRE_EMAIL_VERIFICATION: 'false',      // the E2E journey signs in right after creating an account
         ...(process.env.DATABASE_URL ? { DATABASE_URL: process.env.DATABASE_URL } : {}),
       },
     },

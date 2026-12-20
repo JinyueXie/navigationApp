@@ -250,6 +250,8 @@ button.big { font-size: 18px; padding: 14px; min-height: 52px; }
 .inline-form { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
 .inline-form input { padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; min-width: 200px; }
 .inline-form button.danger { margin-top: 0; }
+.mfa-qr { display: block; margin: 6px 0 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; padding: 6px; image-rendering: pixelated; }
+.mfa-manual { margin: 0 0 10px; }
 code.secret { font-size: 16px; letter-spacing: .05em; background: var(--surface-2); border: 1px solid var(--border); padding: 4px 8px; border-radius: 4px; }
 tr.selected { background: var(--accent-soft); }
 .candidates button.best { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }

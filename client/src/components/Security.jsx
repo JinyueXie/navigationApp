@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
+import QRCode from 'qrcode';
 
 const EVENT_LABELS = {
   login_succeeded: 'Signed in', login_failed: 'Failed sign-in', login_blocked: 'Sign-in blocked (locked)',
@@ -86,6 +87,14 @@ function PasswordChange() {
 
 function Mfa({ user, onUserChange }) {
   const [setup, setSetup] = useState(null);
+  const [qr, setQr] = useState(null);
+  // The QR code is drawn in the browser: the secret is never sent to a third-party QR service.
+  useEffect(() => {
+    if (!setup?.otpauthUri) { setQr(null); return; }
+    let live = true;
+    QRCode.toDataURL(setup.otpauthUri, { margin: 1, width: 220, errorCorrectionLevel: 'M' }).then((url) => { if (live) setQr(url); }).catch(() => setQr(null));
+    return () => { live = false; };
+  }, [setup?.otpauthUri]);
   const [code, setCode] = useState(''); const [password, setPassword] = useState('');
   const [codes, setCodes] = useState(null); const [err, setErr] = useState(null);
   const act = (fn) => async (e) => { e?.preventDefault(); setErr(null); try { await fn(); } catch (e2) { setErr(e2.message); } };
@@ -109,9 +118,14 @@ function Mfa({ user, onUserChange }) {
       </>}
       {setup && (
         <form onSubmit={enable}>
-          <p>Add this key to your authenticator app, then enter the 6-digit code it shows.</p>
-          <p><code className="secret">{setup.secret.match(/.{1,4}/g).join(' ')}</code></p>
-          <p className="hint">Or paste this setup link into an app that accepts it: <code>{setup.otpauthUri}</code></p>
+          <p>1. Scan this QR code with your authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy…).</p>
+          {qr ? <img className="mfa-qr" src={qr} width="220" height="220" alt="QR code to add Hariat Navigator to your authenticator app" /> : <p className="hint">Preparing the QR code…</p>}
+          <details className="mfa-manual">
+            <summary>Can't scan? Enter the key instead</summary>
+            <p><code className="secret">{setup.secret.match(/.{1,4}/g).join(' ')}</code></p>
+            <p className="hint">Time-based, 6 digits, 30 seconds. Or paste this setup link into an app that accepts it: <code>{setup.otpauthUri}</code></p>
+          </details>
+          <p>2. Enter the 6-digit code the app shows.</p>
           <div className="inline-form">
             <input inputMode="numeric" placeholder="123456" value={code} onChange={(e) => setCode(e.target.value)} required />
             <button>Verify and turn on</button>

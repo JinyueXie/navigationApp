@@ -9,6 +9,7 @@ export function Login({ onLogin }) {
   const [mode, setMode] = useState(params.get('reset') ? 'reset' : 'signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [password2, setPassword2] = useState(''); // "confirm password" when creating or resetting a password
   const [mfaCode, setMfaCode] = useState('');
   const [needMfa, setNeedMfa] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -24,7 +25,10 @@ export function Login({ onLogin }) {
       .then((d) => setMsg(d.message)).catch((e) => setError(e.message));
   }, []);
 
-  const go = (m) => { setMode(m); setError(null); setMsg(null); setNeedMfa(false); setMfaCode(''); };
+  const go = (m) => { setMode(m); setError(null); setMsg(null); setNeedMfa(false); setMfaCode(''); setPassword2(''); };
+  const mismatch = password2.length > 0 && password !== password2;
+  // A new password must be typed twice: a typo would otherwise lock the user out of the new account.
+  const checkTwice = () => { if (password !== password2) throw new Error('The two passwords do not match. Type the same password in both fields.'); };
 
   async function run(fn) {
     setBusy(true); setError(null); setMsg(null);
@@ -40,9 +44,10 @@ export function Login({ onLogin }) {
   }); };
 
   const register = (e) => { e.preventDefault(); run(async () => {
+    checkTwice();
     const d = await api('/auth/register', { method: 'POST', body: { email, password } });
     setMsg(`${d.message}${d.emailVerificationRequired ? '' : ' (Confirmation is optional on this dev server; you can sign in now.)'}`);
-    setMode('signin');
+    setMode('signin'); setPassword2('');
   }); };
 
   const forgot = (e) => { e.preventDefault(); run(async () => {
@@ -50,9 +55,10 @@ export function Login({ onLogin }) {
   }); };
 
   const reset = (e) => { e.preventDefault(); run(async () => {
+    checkTwice();
     const d = await api('/auth/password/reset', { method: 'POST', body: { token: params.get('reset'), newPassword: password } });
     window.history.replaceState(null, '', '/');
-    setPassword(''); setMode('signin'); setMsg(d.message);
+    setPassword(''); setPassword2(''); setMode('signin'); setMsg(d.message);
   }); };
 
   const resend = () => run(async () => {
@@ -66,6 +72,10 @@ export function Login({ onLogin }) {
   });
 
   const emailInput = <input type="email" placeholder="Email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />;
+  const pw2Input = (label) => <>
+    <input type="password" placeholder={label} autoComplete="new-password" value={password2} onChange={(e) => setPassword2(e.target.value)} required aria-invalid={mismatch} />
+    {mismatch && <p className="error" role="alert">The passwords do not match.</p>}
+  </>;
   const pwInput = (label, ac) => <input type="password" placeholder={label} autoComplete={ac} minLength={mode === 'signin' ? 1 : 12} value={password} onChange={(e) => setPassword(e.target.value)} required />;
 
   return (
@@ -89,7 +99,7 @@ export function Login({ onLogin }) {
           </div>
         </>}
         {mode === 'register' && <>
-          {emailInput}{pwInput('Password (12+ characters)', 'new-password')}
+          {emailInput}{pwInput('Password (12+ characters)', 'new-password')}{pw2Input('Confirm password')}
           <p className="hint">Use a long passphrase. Common passwords and ones containing your email name are refused.</p>
           <button className="primary" disabled={busy}>Create account</button>
           <button type="button" className="link" onClick={() => go('signin')}>Back to sign in</button>
@@ -102,7 +112,7 @@ export function Login({ onLogin }) {
         </>}
         {mode === 'reset' && <>
           <p className="hint">Choose a new password. Every device will be signed out.</p>
-          {pwInput('New password (12+ characters)', 'new-password')}
+          {pwInput('New password (12+ characters)', 'new-password')}{pw2Input('Confirm new password')}
           <button className="primary" disabled={busy}>Set new password</button>
         </>}
         {mode === 'unverified' && <>
