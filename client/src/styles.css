@@ -180,6 +180,9 @@ header .status {
 .row.wrap .primary { width: auto; margin-top: 0; }
 .nav-status { margin-top: 8px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--ok-soft); border: 1px solid #a7f3d0; }
 .nav-status.off { background: var(--danger-soft); border-color: #fecaca; }
+.nav-status.arrived .primary { margin-top: 6px; }
+.my-events { margin-top: 8px; }
+.my-events ul { margin: 4px 0 0; padding-left: 18px; }
 .nav-status .big { font-size: 22px; font-weight: 800; }
 .nav-log { list-style: none; padding: 8px 10px; margin: 10px 0 0; font-size: 12px; color: #334155; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); max-height: 180px; overflow-y: auto; }
 .nav-log li { padding: 2px 0; }

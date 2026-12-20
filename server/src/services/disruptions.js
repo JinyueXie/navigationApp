@@ -43,6 +43,12 @@ export async function persist(userId, e) { if (store) await store.save(userId, e
 export function listEvents(userId) { return [...feed(userId).values()]; }
 export const _test = { feeds, loaded };
 export async function clearEvents(userId) { feeds.delete(userId); if (store) await store.clear(userId); }
+/** Delete one of the user's own simulated / reported events. Returns false if the user has no such event. */
+export async function removeEvent(userId, id) {
+  const had = feed(userId).delete(id);
+  const stored = store ? await store.remove(userId, id) : false;
+  return had || stored;
+}
 
 export function addEvent(userId, { type, location, source, note }) {
   const t = EVENT_TYPES[type];

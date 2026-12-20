@@ -109,7 +109,7 @@ export async function runAgent(p) {
   if (p.location) convo.places.set('current_location', { placeId: 'current_location', name: 'Current location', lat: p.location.lat, lng: p.location.lng, source: 'user', types: [] });
   // Mid-trip change: the trip being driven, from the database (its stops keep their stored provenance).
   convo.activeTrip = p.activeTrip ?? null;
-  if (p.activeTrip) [p.activeTrip.destination, ...p.activeTrip.waypoints].forEach((pl) => convo.places.set(pl.placeId, pl));
+  if (p.activeTrip) [p.activeTrip.destination, ...p.activeTrip.waypoints, ...(p.activeTrip.origin ? [p.activeTrip.origin] : [])].forEach((pl) => convo.places.set(pl.placeId, pl));
   // Usual destinations this message mentions: already verified, so the model can use their placeId directly.
   (p.savedPlaces ?? []).forEach((s) => convo.places.set(s.place.placeId, { ...s.place, types: [], savedLabel: s.label }));
 
@@ -290,7 +290,7 @@ async function finalizePlan(out, ctx, convo) {
     alternatives: [],
     originalRequest: convo.originalRequest,
     // Set when this plan changes the trip being navigated: Confirm saves it as a new revision of that trip.
-    activeTrip: convo.activeTrip ? { tripId: convo.activeTrip.tripId, version: convo.activeTrip.version } : null,
+    activeTrip: convo.activeTrip ? { tripId: convo.activeTrip.tripId, version: convo.activeTrip.version, planning: Boolean(convo.activeTrip.planning) } : null,
     budgetCad: out.budgetCad ?? null,
   };
 
@@ -407,7 +407,8 @@ function proposedResult(plan) {
     rejected: plan.rejected ?? [],
     requiresConfirmation: true,
     revisesTripId: plan.activeTrip?.tripId ?? null,
-    revisesActiveRoute: Boolean(plan.activeTrip), // changes the route being driven (saved trip or not)
+    revisesActiveRoute: Boolean(plan.activeTrip) && !plan.activeTrip.planning, // changes the route being driven (saved trip or not)
+    revisesPlan: Boolean(plan.activeTrip?.planning), // changes the plan on screen (before driving)
     cost: plan.cost ?? null,
     scenic: plan.scenic ?? null,
     usedSavedPlaces: plan.usedSavedPlaces ?? [],

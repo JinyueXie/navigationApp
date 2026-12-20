@@ -1,6 +1,6 @@
 // Prompt/version management. Every agent run stores PROMPT_VERSION in agent_runs,
 // so evaluation results can be compared across prompt changes.
-export const PROMPT_VERSION = 'planner-v1.11';
+export const PROMPT_VERSION = 'planner-v1.12';
 
 const PLANNER_V1 = `You are the trip-planning agent inside a car navigation app.
 Your job: turn the user's request into a validated multi-stop trip plan by calling tools.
@@ -60,6 +60,7 @@ If geocoding is ambiguous, call ask_clarification right away.`;
 export const prompts = {
   'planner-v1.10': { system: PLANNER_V1 }, // v1.10: usual destinations (saved places) and personal-place rule
   'planner-v1.11': { system: PLANNER_V1 }, // v1.11: matched saved places come with their placeId; changes to an unsaved route while driving
+  'planner-v1.12': { system: PLANNER_V1 }, // v1.12: changes to the plan on screen while planning (PLAN ON SCREEN block)
   'planner-v1.9': { system: PLANNER_V1 }, // v1.9: budgetCad (server-computed fuel cost) and the scenic objective
   'planner-v1.8': { system: PLANNER_V1 }, // v1.8: active-trip changes during navigation; typed start streets
   'planner-v1.7': { system: PLANNER_V1 }, // v1.7: server-side place resolution (unique/multiple/none)
@@ -71,6 +72,21 @@ const hhmm = (iso, off) => { const d = new Date(Date.parse(iso) + off * 60_000);
 /** Context lines for a change requested while the user is driving an active trip (trusted, from the DB). */
 function activeTripLines(t, utcOffsetMin) {
   if (!t) return [];
+  if (t.planning) {
+    const stops = t.waypoints.map((w) => `${w.name} (placeId ${w.placeId}${w.category ? `, ${w.category}` : ''}, ${w.dwellMin ?? 0} min)`);
+    const start = t.origin ? `${t.origin.name} (placeId ${t.origin.placeId})` : 'current location (placeId current_location)';
+    return [
+      `- PLAN ON SCREEN: the user is planning this trip (not driving yet)${t.tripId ? ' and has saved it' : ''}.`,
+      `  Start: ${start}.`,
+      `  Destination: ${t.destination.name} (placeId ${t.destination.placeId}).`,
+      `  Stops in order: ${stops.length ? stops.join('; ') : 'none'}.`,
+      `  Arrival deadline: ${t.arriveBy ? `${hhmm(t.arriveBy, utcOffsetMin)} local (pass it as arriveByLocalTime unless the user changes or drops it)` : 'none'}.`,
+      `  A change request ("add a pharmacy after the gas station", "skip the coffee", "go to X instead") modifies THIS plan:`,
+      `  keep the start (originPlaceId above), the destination and the stops in their order unless the user changes them, insert`,
+      `  new stops exactly where the user says (search near the stop they mention), check the route with compute_route, then call`,
+      `  propose_plan with the FULL new stop list. A request for a different trip altogether is planned as a new trip.`,
+    ];
+  }
   const stops = t.waypoints.map((w) => `${w.name} (placeId ${w.placeId}${w.category ? `, ${w.category}` : ''}, ${w.dwellMin ?? 0} min)`);
   return [
     `- ACTIVE NAVIGATION: the user is driving this trip right now${t.tripId ? ' (already saved)' : ''}.`,

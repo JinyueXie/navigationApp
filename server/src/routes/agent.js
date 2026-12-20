@@ -28,7 +28,7 @@ async function loadPrefs(userId) {
 }
 
 /** The trip being navigated, from the DB (ownership enforced), as planner places with their stored provenance. */
-async function loadActiveTrip(user, { tripId, remainingPlaceIds }) {
+async function loadActiveTrip(user, { tripId, remainingPlaceIds, planning = false }) {
   const t = await getTrip(user, tripId);
   const place = (s) => ({
     placeId: s.provider_place_id ?? `trip-stop-${s.seq}`, name: s.label, address: s.address, lat: s.lat, lng: s.lng,
@@ -37,7 +37,10 @@ async function loadActiveTrip(user, { tripId, remainingPlaceIds }) {
   const dest = t.stops.find((s) => s.kind === 'destination');
   let wps = t.stops.filter((s) => s.kind === 'waypoint').map(place);
   if (remainingPlaceIds) wps = wps.filter((w) => remainingPlaceIds.includes(w.placeId));
-  return { tripId: t.id, version: t.version, title: t.title, arriveBy: t.arrive_by ? new Date(t.arrive_by).toISOString() : null, destination: place(dest), waypoints: wps };
+  // While planning, the change keeps the trip's own start (a typed address); a start at the user's position is "current_location".
+  const o = t.stops.find((s) => s.kind === 'origin');
+  const origin = planning && o && (o.provider_place_id || o.source !== 'user') ? place(o) : null;
+  return { tripId: t.id, version: t.version, title: t.title, arriveBy: t.arrive_by ? new Date(t.arrive_by).toISOString() : null, destination: place(dest), waypoints: wps, origin, planning };
 }
 
 /**
@@ -45,7 +48,7 @@ async function loadActiveTrip(user, { tripId, remainingPlaceIds }) {
  * The client sends its remaining stops; each place is looked up again with the maps provider, so nothing the
  * client typed becomes a "verified" place. A stop that cannot be re-verified is kept, labelled as user-entered.
  */
-async function loadUnsavedRoute(maps, { destination, waypoints, arriveBy }, near) {
+async function loadUnsavedRoute(maps, { destination, waypoints, arriveBy, origin = null }, near, planning = false) {
   const verify = async (s, i) => {
     if (s.placeId && s.placeId !== 'current_location') {
       const found = (await maps.geocode(s.name, near).catch(() => [])).find((p) => p.placeId === s.placeId);
@@ -54,7 +57,8 @@ async function loadUnsavedRoute(maps, { destination, waypoints, arriveBy }, near
     return { placeId: `route-stop-${i}`, name: s.name, address: null, lat: s.lat, lng: s.lng, source: 'user', types: s.category ? [s.category] : [], category: s.category ?? null, dwellMin: s.dwellMin ?? 0 };
   };
   const wps = await Promise.all(waypoints.map((w, i) => verify(w, i)));
-  return { tripId: null, version: null, title: `To ${destination.name}`, arriveBy: arriveBy ?? null, destination: await verify(destination, 'dest'), waypoints: wps };
+  const start = planning && origin ? await verify(origin, 'origin') : null; // no origin = the user's current location
+  return { tripId: null, version: null, title: `To ${destination.name}`, arriveBy: arriveBy ?? null, destination: await verify(destination, 'dest'), waypoints: wps, origin: start, planning };
 }
 
 const RouteStop = z.object({
@@ -86,11 +90,12 @@ export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicD
     location: LatLng.optional(),
     utcOffsetMin: z.number().int().min(-840).max(840).default(0),
     inputMode: z.enum(['text', 'voice']).default('text'),
-    // Set while navigating a saved trip: the server loads that trip (it never trusts client coordinates for it).
+    // The trip a request changes: the one being navigated, or (planning: true) the plan on screen before driving.
+    // A saved trip is loaded by the server (it never trusts client coordinates for it).
     activeTrip: z.union([
-      z.object({ tripId: z.string().uuid(), remainingPlaceIds: z.array(z.string().max(300)).max(8).optional() }),
+      z.object({ tripId: z.string().uuid(), remainingPlaceIds: z.array(z.string().max(300)).max(8).optional(), planning: z.boolean().optional() }),
       // Not saved yet: the remaining route (re-verified by the server, see loadUnsavedRoute).
-      z.object({ route: z.object({ destination: RouteStop, waypoints: z.array(RouteStop).max(8), arriveBy: z.string().datetime().nullable().optional() }) }),
+      z.object({ route: z.object({ destination: RouteStop, waypoints: z.array(RouteStop).max(8), arriveBy: z.string().datetime().nullable().optional(), origin: RouteStop.optional() }), planning: z.boolean().optional() }),
     ]).optional(),
   }).refine((b) => b.message.length >= 2 || b.selectedPlaceId, { message: 'Type a request (at least 2 characters)' }) }),
   wrap(async (req, res) => {
@@ -114,7 +119,7 @@ export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicD
       inputMode: req.body.inputMode,
       activeTrip: !req.body.activeTrip ? undefined
         : req.body.activeTrip.tripId ? await loadActiveTrip(req.user, req.body.activeTrip)
-          : await loadUnsavedRoute(maps, req.body.activeTrip.route, req.body.location ?? null),
+          : await loadUnsavedRoute(maps, req.body.activeTrip.route, req.body.location ?? null, Boolean(req.body.activeTrip.planning)),
       timeoutMs: config.AI_TIMEOUT_MS,
       log: dbLogger({ userId: req.user.id, traceId: req.id }),
     });
@@ -142,14 +147,14 @@ export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicD
     // A change made while navigating becomes a new revision of that trip; otherwise a new trip is saved
     // (also for a change to a route that was being driven without having been saved).
     const trip = p.activeTrip?.tripId
-      ? await reviseTrip(req.user, p.activeTrip.tripId, p.activeTrip.version, body, { author: 'agent', reason: `Changed during navigation: ${String(p.originalRequest ?? '').slice(0, 200)}` })
+      ? await reviseTrip(req.user, p.activeTrip.tripId, p.activeTrip.version, body, { author: 'agent', reason: `Changed ${p.activeTrip.planning ? 'while planning' : 'during navigation'}: ${String(p.originalRequest ?? '').slice(0, 200)}` })
       : await createTrip(req.user, body, { author: 'agent', reason: 'AI plan confirmed by user' });
     if (convo.lastRunId) await query('UPDATE agent_runs SET trip_id=$1 WHERE id=$2 AND user_id=$3', [trip.id, convo.lastRunId, req.user.id]).catch(() => {});
     convo.pending = null;
     if (p.activeTrip?.tripId && convo.activeTrip?.tripId === trip.id) convo.activeTrip.version = trip.version;
     await saveConversation(convo);
     // revised: the client switches the live navigation to this route.
-    res.status(p.activeTrip?.tripId ? 200 : 201).json({ trip, revised: Boolean(p.activeTrip), version: trip.version, newTrip: !p.activeTrip?.tripId });
+    res.status(p.activeTrip?.tripId ? 200 : 201).json({ trip, revised: Boolean(p.activeTrip), version: trip.version, newTrip: !p.activeTrip?.tripId, planning: Boolean(p.activeTrip?.planning) });
   }));
 
   return r;

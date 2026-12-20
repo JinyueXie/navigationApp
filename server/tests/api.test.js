@@ -259,6 +259,62 @@ describe('changing the active trip during navigation (trip revisions)', () => {
     expect(c.body.trip.stops.map((s) => s.kind)).toEqual(['origin', 'waypoint', 'waypoint', 'destination']);
   });
 
+  test('while planning (not driving): a change to the manual plan on screen keeps its typed start and saves a new trip', async () => {
+    const express = (await import('express')).default;
+    const { agentRouter } = await import('../src/routes/agent.js');
+    const { requireAuth } = await import('../src/middleware/auth.js');
+    const { errorHandler } = await import('../src/middleware/errors.js');
+    const { createScriptedAdapter } = await import('../src/ai/modelAdapter.js');
+    const seen = [];
+    const model = createScriptedAdapter([
+      (messages) => { seen.push(messages[0].content); return { tool: 'search_nearby_places', args: { nearPlaceId: 'mock-gas-kenmount', searches: [{ category: 'pharmacy', requireAccessibleParking: false }] } }; },
+      { tool: 'propose_plan', args: { originPlaceId: 'mock-village-mall', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: 5, priority: 'must' }, { placeId: 'mock-pharmacy', dwellMin: null, priority: 'must' }], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Added a pharmacy after the gas station.' } },
+    ]);
+    const ai = express().use(express.json()).use(requireAuth).use('/agent', agentRouter({ model })).use(errorHandler);
+    const route = {
+      origin: { placeId: 'mock-village-mall', name: 'Village Shopping Centre', lat: 1, lng: 1 },          // a typed start (re-verified)
+      destination: { placeId: 'mock-avalon-mall', name: 'Avalon Mall', lat: 1, lng: 1 },
+      waypoints: [{ placeId: 'mock-gas-kenmount', name: 'Kenmount Fuel (simulated)', lat: 47.55, lng: -52.75, dwellMin: 5, category: 'gas_station' }],
+      arriveBy: null,
+    };
+    const plan = await request(ai).post('/agent/plan').set(auth()).send({ message: 'Add a pharmacy after the gas station', location: { lat: 47.57, lng: -52.74 }, utcOffsetMin: -210, activeTrip: { route, planning: true } });
+    expect(plan.status).toBe(200);
+    expect(plan.body).toMatchObject({ status: 'proposed', revisesPlan: true, revisesActiveRoute: false, revisesTripId: null });
+    expect(seen[0]).toContain('PLAN ON SCREEN');
+    expect(seen[0]).not.toContain('ACTIVE NAVIGATION');
+    expect(seen[0]).toContain('Start: Village Shopping Centre (placeId mock-village-mall)');
+    expect(plan.body.plan.origin).toMatchObject({ placeId: 'mock-village-mall' });
+    expect(plan.body.plan.origin.lat).not.toBe(1);                                                      // provider's record
+    expect(plan.body.plan.waypoints.map((w) => w.placeId)).toEqual(['mock-gas-kenmount', 'mock-pharmacy']);
+    const c = await request(ai).post('/agent/confirm').set(auth()).set('Idempotency-Key', crypto.randomUUID()).send({ conversationId: plan.body.conversationId });
+    expect(c.status).toBe(201);
+    expect(c.body).toMatchObject({ revised: true, newTrip: true, planning: true });
+    expect(c.body.trip.stops.map((s) => s.label)).toEqual(['Village Shopping Centre', 'Kenmount Fuel (simulated)', 'Kenmount Pharmacy (simulated)', 'Avalon Mall']);
+  });
+
+  test('while planning: a change to a saved plan becomes version 2 of that trip ("changed while planning")', async () => {
+    const express = (await import('express')).default;
+    const { agentRouter } = await import('../src/routes/agent.js');
+    const { requireAuth } = await import('../src/middleware/auth.js');
+    const { errorHandler } = await import('../src/middleware/errors.js');
+    const { createScriptedAdapter } = await import('../src/ai/modelAdapter.js');
+    const saved = await request(app).post('/api/trips').set(auth()).set('Idempotency-Key', crypto.randomUUID()).send({ origin, destination: avalon, waypoints: [gas], objective: 'fastest', utcOffsetMin: -210 });
+    const tripId = saved.body.trip.id;
+    const seen = [];
+    const model = createScriptedAdapter([
+      (messages) => { seen.push(messages[0].content); return { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: 15, priority: 'must' }], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Longer stop at the gas station.' } }; },
+    ]);
+    const ai = express().use(express.json()).use(requireAuth).use('/agent', agentRouter({ model })).use(errorHandler);
+    const plan = await request(ai).post('/agent/plan').set(auth()).send({ message: 'Make the gas stop 15 minutes', location: { lat: 47.57, lng: -52.74 }, utcOffsetMin: -210, activeTrip: { tripId, planning: true } });
+    expect(plan.body).toMatchObject({ status: 'proposed', revisesPlan: true, revisesActiveRoute: false, revisesTripId: tripId });
+    expect(seen[0]).toContain('PLAN ON SCREEN');
+    expect(seen[0]).toContain('has saved it');
+    const c = await request(ai).post('/agent/confirm').set(auth()).set('Idempotency-Key', crypto.randomUUID()).send({ conversationId: plan.body.conversationId });
+    expect(c.body).toMatchObject({ revised: true, version: 2, planning: true, newTrip: false });
+    const revs = await request(app).get(`/api/trips/${tripId}/revisions`).set(auth());
+    expect(revs.body.revisions[1].reason).toMatch(/Changed while planning/);
+  });
+
   test('an unsaved route with a stop that cannot be re-verified keeps it, labelled as entered by the user', async () => {
     const express = (await import('express')).default;
     const { agentRouter } = await import('../src/routes/agent.js');
@@ -302,6 +358,24 @@ describe('live endpoints: ETA range and disruptions', () => {
     // other users never see this user's events
     const other = await request(app).get('/api/disruptions').set(auth(otherToken));
     expect(other.body.events).toEqual([]);
+  });
+
+  test('a user can remove one of their own simulated events; not someone else\'s, and not twice', async () => {
+    const { encodePolyline } = await import('../src/lib/geo.js');
+    const polyline = encodePolyline([{ lat: 47.575, lng: -52.73 }, { lat: 47.5617, lng: -52.751 }]);
+    const pos = { lat: 47.575, lng: -52.73 };
+    const a = (await request(app).post('/api/disruptions/simulate').set(auth()).send({ type: 'road_closure', position: pos, polyline })).body.event;
+    const b = (await request(app).post('/api/disruptions/simulate').set(auth()).send({ type: 'congestion', position: pos, polyline })).body.event;
+    expect((await request(app).delete(`/api/disruptions/${a.id}`).set(auth(otherToken))).status).toBe(404); // not theirs
+    expect((await request(app).delete(`/api/disruptions/${a.id}`).set(auth())).status).toBe(204);
+    expect((await request(app).delete(`/api/disruptions/${a.id}`).set(auth())).status).toBe(404);          // already gone
+    const ids = (await request(app).get('/api/disruptions').set(auth())).body.events.map((e) => e.id);
+    expect(ids).not.toContain(a.id);
+    expect(ids).toContain(b.id);
+    const u = await request(app).post('/api/navigation/update').set(auth()).send({ position: pos, polyline, routeDurationS: 300, utcOffsetMin: -210 });
+    expect(u.body.disruptionsAhead.map((e) => e.id)).not.toContain(a.id);
+    expect((await request(app).delete('/api/disruptions/not-a-uuid').set(auth())).status).toBe(400);
+    await request(app).delete('/api/disruptions').set(auth());
   });
 
   test('manual route preview includes an ETA range', async () => {

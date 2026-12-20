@@ -29,7 +29,7 @@ const strip = (w) => ({ ...(w.placeId && w.placeId !== 'current_location' ? { pl
  * Live navigation: real GPS or a simulated drive. The server decides off-route, ETA range and whether a
  * disruption lies ahead; the user confirms any disruption reroute. Positions are not stored.
  */
-export function NavigationPanel({ active, onView, onExit }) {
+export function NavigationPanel({ active, onView, onExit, onFinish = onExit }) {
   const [mode, setMode] = useState(null);           // 'sim' | 'gps' | null
   const [status, setStatus] = useState(null);
   const [route, setRoute] = useState(active.route);
@@ -38,6 +38,8 @@ export function NavigationPanel({ active, onView, onExit }) {
   const [slow, setSlow] = useState(false);
   const [events, setEvents] = useState([]);
   const [error, setError] = useState(null);
+  const [arrived, setArrived] = useState(null);     // arrival time: the trip is finished
+  const [myEvents, setMyEvents] = useState([]);     // the user's own simulated / reported events (removable)
   const s = useRef({ streak: 0, idx: 0, path: [], detour: 0, lastGps: 0, busy: false, rerouting: false, startedAt: 0, slow: false,
     route: active.route, remaining: active.stops.filter((x) => x.kind === 'waypoint'), seenEvents: new Set(), lastPos: null });
   const destination = active.stops.find((x) => x.kind === 'destination');
@@ -51,6 +53,8 @@ export function NavigationPanel({ active, onView, onExit }) {
   };
 
   useEffect(() => { setLiveRoute(active.route); return () => stop(); }, []);
+  // Simulated and reported events last up to 1 hour: list them so the user can remove any of them.
+  useEffect(() => { api('/disruptions').then((d) => setMyEvents(d.events ?? [])).catch(() => {}); }, []);
 
   // The trip was changed while driving (e.g. "add a pharmacy after the gas station", confirmed by the user):
   // follow the new route from here without restarting navigation.
@@ -89,7 +93,7 @@ export function NavigationPanel({ active, onView, onExit }) {
       if (u.reroute) await reroute(position, still, 'Recalculating route from your current position…');
       const fresh = (u.disruptionsAhead ?? []).find((e) => !s.current.seenEvents.has(e.id));
       if (fresh) { s.current.seenEvents.add(fresh.id); await evaluate(fresh, position, still, u); }
-      if (u.arrived && !still.length) { log(`Arrived at ${destination.label}`); stop(); }
+      if (u.arrived && !still.length) { log(`Arrived at ${destination.label}`); stop(); setAlert(null); setArrived(new Date()); }
     } catch (e) { setError(e.message); }
     finally { s.current.busy = false; }
   }
@@ -139,9 +143,22 @@ export function NavigationPanel({ active, onView, onExit }) {
   async function simulate(type) {
     const pos = s.current.lastPos ?? s.current.path[0];
     try {
-      await api('/disruptions/simulate', { method: 'POST', body: { type, position: pos, polyline: s.current.route.polyline, aheadM: 700 } });
+      const { event } = await api('/disruptions/simulate', { method: 'POST', body: { type, position: pos, polyline: s.current.route.polyline, aheadM: 700 } });
+      setMyEvents((list) => [...list, event]);
       log(`Simulated ${type.replace('_', ' ')} placed ~700 m ahead`);
     } catch (e) { setError(e.message); }
+  }
+
+  // Remove a simulated / reported event: from the server, the map and any open alert about it.
+  async function removeEvent(ev) {
+    try {
+      await api(`/disruptions/${ev.id}`, { method: 'DELETE' });
+    } catch (e) { if (e.status !== 404) { setError(e.message); return; } } // already gone (expired) is fine
+    setMyEvents((list) => list.filter((x) => x.id !== ev.id));
+    s.current.hazards = (s.current.hazards ?? []).filter((h) => h.id !== ev.id);
+    if (alert?.event?.id === ev.id) { setAlert(null); s.current.rerouting = false; }
+    onView({ remainingIds: s.current.remaining.map((w) => w.placeId).filter(Boolean), polyline: s.current.route.polyline, me: s.current.lastPos ?? active.stops[0], hazards: s.current.hazards });
+    log(`Removed ${ev.title.toLowerCase()} (${ev.source === 'user' ? 'reported by you' : 'simulated'})`);
   }
 
   function startSim() {
@@ -197,12 +214,20 @@ export function NavigationPanel({ active, onView, onExit }) {
             {alert.evidence.providerUrl && <> · <a href={alert.evidence.providerUrl} target="_blank" rel="noreferrer">{new URL(alert.evidence.providerUrl).host}</a></>}</div>
           <div className="row">
             {alert.alternative && <button className="primary" onClick={() => decide(true)}>Reroute</button>}
+            {(alert.evidence.source === 'simulated' || alert.evidence.source === 'user') && <button onClick={() => removeEvent(alert.event)}>Remove this {alert.evidence.source === 'user' ? 'report' : 'simulated event'}</button>}
             {alert.advisory ? <button onClick={() => { setAlert(null); log('Weather advisory noted'); }}>OK</button> : <button onClick={() => decide(false)}>Keep current route</button>}
           </div>
         </div>
       )}
 
-      {status ? (
+      {arrived ? (
+        <div className="nav-status arrived">
+          <div className="big">✓ You have arrived</div>
+          <div>{destination.label} · {fmtTime(arrived.toISOString())}</div>
+          <p className="hint">Navigation has ended.</p>
+          <button className="primary" onClick={onFinish}>Done — plan a new trip</button>
+        </div>
+      ) : status ? (
         <div className={`nav-status ${status.offRoute ? 'off' : ''}`}>
           <div className="big">ETA {fmtTime(status.eta)}</div>
           <div>{fmtDuration(status.remainingDriveS)} · {fmtDistance(status.remainingM)} left · {status.progressPct}%</div>
@@ -214,18 +239,29 @@ export function NavigationPanel({ active, onView, onExit }) {
         </div>
       ) : <p className="hint">Next: {remaining[0]?.label ?? destination.label}. Start a drive to see live progress.</p>}
 
-      <div className="row wrap">
+      {!arrived && <div className="row wrap">
         {mode ? <button onClick={stop}>Stop</button> : <>
           <button className="primary" onClick={startSim}>Simulate drive</button>
           <button onClick={startGps}>Use my GPS</button>
         </>}
-      </div>
+      </div>}
       {mode === 'sim' && (
         <div className="row wrap sim-controls">
           <button onClick={() => { s.current.detour = 4; log('Taking a wrong turn (simulated)'); }}>Go off route</button>
           <button onClick={() => simulate('road_closure')}>Road closure ahead</button>
           <button onClick={() => simulate('congestion')}>Congestion ahead</button>
           <label><input type="checkbox" checked={slow} onChange={(e) => { setSlow(e.target.checked); s.current.slow = e.target.checked; log(e.target.checked ? 'Slow traffic (simulated): driving 30% slower than planned' : 'Traffic back to normal'); }} /> Slow traffic</label>
+        </div>
+      )}
+      {myEvents.length > 0 && (
+        <div className="my-events">
+          <div className="hint">Your simulated / reported events (they expire after 1 hour):</div>
+          <ul>
+            {myEvents.map((e) => (
+              <li key={e.id}>{e.title} <span className={`badge badge-${e.source === 'user' ? 'user' : 'simulated'}`}>{e.source === 'user' ? 'reported by you' : 'simulated'}</span>
+                {' '}<button className="link" onClick={() => removeEvent(e)} aria-label={`Remove ${e.title}`}>Remove</button></li>
+            ))}
+          </ul>
         </div>
       )}
       {error && <p className="error">{error}</p>}

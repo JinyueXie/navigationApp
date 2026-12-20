@@ -157,3 +157,72 @@ test('change an unsaved manual route while navigating -> plans from where you ar
   await expect(nav.locator('ul.nav-log')).toContainText(/Route updated .*Pharmacy.*Avalon Mall/);
   await expect(nav).toContainText(/Next: .*Pharmacy/);
 });
+
+test('"New trip" clears a saved manual trip and ends navigation', async ({ page, user }) => {
+  const agent = page.locator('section.agent');
+  await page.getByPlaceholder('e.g. Avalon Mall').fill('Avalon Mall');
+  await page.getByPlaceholder('e.g. Avalon Mall').press('Enter');
+  await page.locator('.place-search ul.candidates button').filter({ hasText: /^Avalon Mall/ }).first().click();
+  await page.getByRole('button', { name: 'Calculate route' }).click();
+  await page.getByRole('button', { name: 'Confirm & save trip' }).click();
+  await expect(page.locator('section.summary')).toContainText('Saved to history.');
+  await page.getByRole('button', { name: '▶ Start navigation' }).click();
+  await expect(page.locator('section.nav-panel')).toBeVisible();
+
+  await agent.getByRole('button', { name: 'New trip' }).click();
+  await expect(page.locator('section.nav-panel')).toHaveCount(0);
+  await expect(page.locator('section.summary')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '▶ Start navigation' })).toHaveCount(0);
+  await expect(page.getByPlaceholder('e.g. Avalon Mall')).toBeVisible();        // destination cleared
+  await expect(page.locator('.chosen').first()).toContainText('Current location');
+  await expect(agent.getByRole('button', { name: 'New trip' })).toHaveCount(0);  // nothing left to clear
+});
+
+test('a simulated closure can be removed; arriving ends navigation and "Done" starts a new trip', async ({ page, user }) => {
+  test.setTimeout(150_000);
+  await page.getByPlaceholder('e.g. Avalon Mall').fill('Avalon Mall');
+  await page.getByPlaceholder('e.g. Avalon Mall').press('Enter');
+  await page.locator('.place-search ul.candidates button').filter({ hasText: /^Avalon Mall/ }).first().click();
+  await page.getByRole('button', { name: 'Calculate route' }).click();
+  await page.getByRole('button', { name: '▶ Start navigation' }).click();
+  const nav = page.locator('section.nav-panel');
+  await nav.getByRole('button', { name: 'Simulate drive' }).click();
+  await expect(nav.locator('.nav-status')).toContainText('On route');
+
+  await nav.getByRole('button', { name: 'Road closure ahead' }).click();
+  await expect(nav.locator('.my-events')).toContainText('Road closure');
+  await expect(nav.locator('.disruption')).toBeVisible({ timeout: 20_000 });
+  await nav.getByRole('button', { name: 'Remove this simulated event' }).click();
+  await expect(nav.locator('.disruption')).toHaveCount(0);
+  await expect(nav.locator('.my-events')).toHaveCount(0);
+  await expect(nav.locator('ul.nav-log')).toContainText('Removed road closure (simulated)');
+
+  await expect(nav.getByText('✓ You have arrived')).toBeVisible({ timeout: 120_000 });
+  await expect(nav.getByRole('button', { name: 'Simulate drive' })).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Done — plan a new trip' }).click();
+  await expect(nav).toHaveCount(0);
+  await expect(page.getByPlaceholder('e.g. Avalon Mall')).toBeVisible();
+  await expect(page.getByRole('button', { name: '▶ Start navigation' })).toHaveCount(0);
+});
+
+test('while planning (not driving): ask the AI to change the manual plan -> confirm -> the changed plan is the one you navigate', async ({ page, user }) => {
+  const agent = page.locator('section.agent');
+  await page.getByPlaceholder('e.g. Avalon Mall').fill('Avalon Mall');
+  await page.getByPlaceholder('e.g. Avalon Mall').press('Enter');
+  await page.locator('.place-search ul.candidates button').filter({ hasText: /^Avalon Mall/ }).first().click();
+  await page.getByRole('button', { name: 'Calculate route' }).click();
+  await expect(page.locator('section.summary')).toContainText('ETA');
+
+  await agent.getByRole('textbox').fill('Add a pharmacy on the way');
+  await agent.getByRole('button', { name: /Plan trip|Update plan|Send/ }).click();
+  await expect(agent.getByText('This changes your current plan.')).toBeVisible();
+  await expect(agent.locator('ol.plan-stops')).toContainText(/Current location[\s\S]*Pharmacy[\s\S]*Avalon Mall/);
+  await expect(page.locator('section.summary')).toContainText('A change to this plan is proposed above');
+  await agent.getByRole('button', { name: 'Confirm change' }).click();
+  await expect(agent.getByText('Plan updated — saved to history.')).toBeVisible();
+  await expect(page.locator('section.summary')).toHaveCount(0);   // the manual plan was replaced by the changed one
+
+  await page.getByRole('button', { name: '▶ Start navigation' }).click();
+  const nav = page.locator('section.nav-panel');
+  await expect(nav).toContainText(/Next: .*Pharmacy/);
+});

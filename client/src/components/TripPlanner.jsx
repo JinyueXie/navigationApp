@@ -25,6 +25,8 @@ export function TripPlanner({ geo, simulated }) {
   const [navigating, setNavigating] = useState(null); // { stops, route, arriveBy, tripId?, version?, revision, session } while navigating
   const [aiSaved, setAiSaved] = useState(null);       // the trip saved from the AI plan (so changes while driving revise it)
   const [navView, setNavView] = useState(null);       // { polyline, me } from the navigation panel
+  const [agentKey, setAgentKey] = useState(0);         // bumping it starts the AI panel afresh
+  const [agentActive, setAgentActive] = useState(false); // the AI panel has a question or plan on screen
 
   // Use current location as origin when permission is granted.
   useEffect(() => {
@@ -43,7 +45,10 @@ export function TripPlanner({ geo, simulated }) {
   const strip = ({ source, kind, ...p }) => p; // server decides provenance
 
   // The route that "Start navigation" will follow: the manual plan, or else the AI-proposed one.
-  const activeRoute = plan ? { stops, route: plan.route, arriveBy: arriveBy ? todayAt(arriveBy) : null } : aiPreview?.route ? { stops: aiPreview.stops, route: aiPreview.route, arriveBy: aiPreview.arriveBy ?? null } : null;
+  // A proposed change to the manual plan (aiPreview.revises) is shown instead of it until the user decides.
+  const showAi = Boolean(aiPreview?.route) && (!plan || aiPreview.revises);
+  const activeRoute = showAi ? { stops: aiPreview.stops, route: aiPreview.route, arriveBy: aiPreview.arriveBy ?? null }
+    : plan ? { stops, route: plan.route, arriveBy: arriveBy ? todayAt(arriveBy) : null } : null;
   const body = () => ({
     origin: strip(origin), destination: strip(destination), waypoints: waypoints.map(strip),
     ...(arriveBy ? { arriveBy: todayAt(arriveBy) } : {}),
@@ -73,16 +78,27 @@ export function TripPlanner({ geo, simulated }) {
     return true;
   }
 
-  // A change confirmed while driving was saved as a new revision of the active trip: follow the new route.
-  function onRouteChanged({ trip, stops, route, arriveBy }) {
+  // A confirmed change: while driving, follow the new route (a new revision of the trip); while planning, the
+  // changed plan replaces the one on screen (manual or AI) and is the trip that Start navigation will follow.
+  function onRouteChanged({ trip, stops, route, arriveBy, planning }) {
+    if (planning && !navigating) {
+      setDestination(null); setWaypoints([]); setArriveBy(''); setPlan(null); setSaved(null);
+      setAiPreview({ stops, route, polyline: route.polyline, arriveBy: arriveBy ?? null });
+      setAiSaved(trip);
+      return;
+    }
     setNavigating((n) => (n ? { ...n, stops, route, arriveBy: arriveBy ?? n.arriveBy, tripId: trip.id, version: trip.version, revision: (n.revision ?? 0) + 1 } : n));
     setAiPreview(null);
   }
-  // While navigating, a request to the AI changes the route being driven: a saved trip by id (the server loads it),
-  // or, if it was never saved, its remaining stops (the server re-verifies each place).
-  const activeTrip = !navigating ? null
-    : navigating.tripId ? { tripId: navigating.tripId, ...(navView?.remainingIds ? { remainingPlaceIds: navView.remainingIds } : {}) }
-      : { route: unsavedRoute(navigating, navView) };
+  // The trip a request to the AI changes. While navigating: the route being driven (a saved trip by id, which the
+  // server loads, or the remaining stops of an unsaved route, which it re-verifies). While planning: the plan on
+  // screen (a calculated manual route, or a confirmed AI plan), so "add a pharmacy after the gas station" changes it.
+  // An AI plan that is only proposed is already in the AI conversation, so nothing extra is sent for it.
+  const activeTrip = navigating
+    ? (navigating.tripId ? { tripId: navigating.tripId, ...(navView?.remainingIds ? { remainingPlaceIds: navView.remainingIds } : {}) }
+      : { route: unsavedRoute(navigating, navView) })
+    : plan && !aiPreview?.revises ? (saved ? { tripId: saved.id, planning: true } : { route: { ...unsavedRoute({ stops, arriveBy: arriveBy ? todayAt(arriveBy) : null }), ...originOf(origin) }, planning: true })
+      : aiSaved ? { tripId: aiSaved.id, planning: true } : null;
 
   // "Edit manually": copy the AI plan into the manual form (the user stays in control).
   function loadPlan(p) {
@@ -94,17 +110,28 @@ export function TripPlanner({ geo, simulated }) {
     setAiPreview(null);
   }
 
+  // "New trip" (AI or manual) and "Done" after arriving: end navigation and clear both planners.
+  function newTrip() {
+    setNavigating(null); setNavView(null);
+    setOrigin(geo.position ? { label: 'Current location', ...geo.position, source: 'user' } : null);
+    setDestination(null); setWaypoints([]); setArriveBy('');
+    setPlan(null); setSaved(null); setError(null); setIdemKey(crypto.randomUUID());
+    setAiPreview(null); setAiSaved(null);
+    setAgentActive(false); setAgentKey((k) => k + 1);
+  }
+  const hasTrip = Boolean(agentActive || navigating || plan || aiPreview || destination || waypoints.length || arriveBy);
+
   const move = (i, d) => setWaypoints((w) => { const c = [...w]; [c[i], c[i + d]] = [c[i + d], c[i]]; return c; });
 
   return (
     <div className="planner">
       <aside className="panel">
         {navigating ? (
-          <NavigationPanel key={navigating.session} active={navigating} onView={setNavView} onExit={() => { setNavigating(null); setNavView(null); }} />
+          <NavigationPanel key={navigating.session} active={navigating} onView={setNavView} onExit={() => { setNavigating(null); setNavView(null); }} onFinish={newTrip} />
         ) : activeRoute && (
-          <button className="primary start-nav" onClick={() => setNavigating({ ...activeRoute, tripId: plan ? saved?.id : aiSaved?.id, version: plan ? saved?.version : aiSaved?.version, revision: 0, session: crypto.randomUUID() })}>▶ Start navigation</button>
+          <button className="primary start-nav" onClick={() => { const t = showAi ? (aiPreview.revises ? null : aiSaved) : saved; setNavigating({ ...activeRoute, tripId: t?.id, version: t?.version, revision: 0, session: crypto.randomUUID() }); }}>▶ Start navigation</button>
         )}
-        <AgentPanel location={navView?.me ?? geo.position} onPreview={(p) => { setAiPreview(p); if (!p) setAiSaved(null); }} onUseManually={loadPlan} onStartNavigation={startAiNavigation}
+        <AgentPanel key={agentKey} onNewTrip={newTrip} canReset={hasTrip} onActive={setAgentActive} location={navView?.me ?? geo.position} onPreview={(p) => { setAiPreview(p); if (!p || !p.revises) setAiSaved(null); }} onUseManually={loadPlan} onStartNavigation={startAiNavigation}
                     onSaved={setAiSaved} activeTrip={activeTrip} onRouteChanged={onRouteChanged} driving={Boolean(navigating && navView)} />
         <SignCheck location={geo.position} />
         <h2 className="divider"><span>or plan manually</span></h2>
@@ -182,6 +209,7 @@ export function TripPlanner({ geo, simulated }) {
               Route source: <SourceBadge source={plan.route.source} />
               {!plan.route.trafficAware && ' · no live traffic'}
             </p>
+            {showAi && <p className="hint">A change to this plan is proposed above: confirm it there, or keep this plan.</p>}
             {saved
               ? <p className="ok">Saved to history.</p>
               : <button className="primary" disabled={busy} onClick={saveTrip}>Confirm &amp; save trip</button>}
@@ -189,7 +217,7 @@ export function TripPlanner({ geo, simulated }) {
         )}
         {simulated && <p className="sim-banner">Maps provider is in SIMULATED mode — places and times are demo data.</p>}
       </aside>
-      <MapView stops={navigating ? navigating.stops : aiPreview && !plan ? aiPreview.stops : stops} polyline={navView?.polyline ?? (plan ? plan.route.polyline : aiPreview?.polyline)} me={navView?.me ?? geo.position} follow={Boolean(navView)} hazards={navView?.hazards ?? []} />
+      <MapView stops={navigating ? navigating.stops : showAi ? aiPreview.stops : stops} polyline={navView?.polyline ?? (showAi ? aiPreview.polyline : plan?.route.polyline)} me={navView?.me ?? geo.position} follow={Boolean(navView)} hazards={navView?.hazards ?? []} />
     </div>
   );
 }
@@ -231,6 +259,12 @@ function SavedPlaceChips({ onPick }) {
       ))}
     </div>
   );
+}
+
+/** The start of a manual plan for a change while planning: a typed address is sent; "Current location" is not (the server uses the device position). */
+function originOf(o) {
+  if (!o || o.label === 'Current location' || !Number.isFinite(o.lat)) return {};
+  return { origin: { ...(o.placeId ? { placeId: o.placeId } : {}), name: String(o.label ?? 'Start').slice(0, 200), lat: o.lat, lng: o.lng } };
 }
 
 /** The remaining part of an unsaved route being driven, for a mid-trip change (no position history, just the stops). */

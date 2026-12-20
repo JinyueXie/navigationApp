@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useVoice } from '../hooks/useVoice.js';
-import { interpret, spokenReply } from '../lib/voiceIntent.js';
+import { interpret, spokenReply, stripEcho } from '../lib/voiceIntent.js';
 import { api } from '../lib/api.js';
 import { SourceBadge } from './PlaceSearch.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
@@ -18,7 +18,7 @@ const EXAMPLES = [
  * Nothing is saved until the user presses Confirm. On any AI failure the user's text is kept
  * and the manual planner below stays available.
  */
-export function AgentPanel({ location, onPreview, onUseManually, onStartNavigation, onSaved = () => {}, activeTrip = null, onRouteChanged = () => {}, driving = false }) {
+export function AgentPanel({ location, onPreview, onUseManually, onStartNavigation, onSaved = () => {}, activeTrip = null, onRouteChanged = () => {}, driving = false, onNewTrip = null, canReset = false, onActive = () => {} }) {
   const [text, setText] = useState('');
   const [convId, setConvId] = useState(null);
   const [result, setResult] = useState(null);
@@ -27,6 +27,11 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
   const [saved, setSaved] = useState(null);
   const [confirmKey, setConfirmKey] = useState(null);
   const [showTrace, setShowTrace] = useState(false);
+  // The last proposed plan. It stays on the server until confirmed, so a follow-up question or a misheard
+  // reply does not lose it: the user can still see it, confirm it, or start it.
+  const [lastPlan, setLastPlan] = useState(null);
+  const lastPlanRef = useRef(null);
+  const savedRef = useRef(false);
   const voice = useVoice({ getHints: () => {
     // Bias speech recognition toward names currently on screen (options, plan stops).
     const r = resultRef.current;
@@ -56,7 +61,13 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
     voiceTurn.current = true;
     const expected = awaiting.current;
     awaiting.current = null;
-    const it = interpret(heard, resultRef.current, { awaiting: expected });
+    // Drop the app's own words if the mic picked up the spoken reply (no headphones).
+    const own = stripEcho(heard.transcript, lastSpoken.current.text);
+    if (!own) { if (expected) awaiting.current = expected; voiceTurn.current = false; return; }
+    heard = { ...heard, transcript: own };
+    const planPending = Boolean(lastPlanRef.current) && !savedRef.current && resultRef.current?.status !== 'proposed';
+    const it = interpret(heard, resultRef.current, { awaiting: expected, planPending });
+    if ((it.action === 'confirm' || it.action === 'start_navigation') && planPending) showPlan();
     if (it.action === 'confirm') return confirm(true);
     if (it.action === 'start_navigation') return startNavigation();
     if (it.action === 'decline') return say('Okay. Tap Start navigation when you are ready.');
@@ -98,7 +109,8 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
       });
       setConvId(r.conversationId);
       convIdRef.current = r.conversationId;
-      setResult(r);
+      setResult(r); onActive(true);
+      if (r.status === 'proposed') { setLastPlan(r); lastPlanRef.current = r; savedRef.current = false; }
       resultRef.current = r;
       if (voiceTurn.current) {
         // Speak a short reply. If it asks something (which place? / say "confirm"), the mic reopens for the
@@ -109,7 +121,8 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
         const key = crypto.randomUUID(); // one key per proposal: double-tap safe
         setConfirmKey(key); confirmKeyRef.current = key;
         // A change to the trip being driven is not previewed over the live route; it applies on Confirm.
-        if (!r.revisesActiveRoute && !r.revisesTripId) onPreview(previewOf(r));
+        // A change to the plan on screen (while planning) is previewed on the map until the user decides.
+        if (!r.revisesActiveRoute) onPreview(previewOf(r));
         setText('');
       } else if (r.status === 'clarify') {
         setText('');
@@ -125,12 +138,13 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
     setBusy(true); setError(null);
     try {
       const r = resultRef.current;
-      const { trip, revised, newTrip } = await api('/agent/confirm', { method: 'POST', body: { conversationId: convIdRef.current }, headers: { 'Idempotency-Key': confirmKeyRef.current } });
-      setSaved(trip);
+      const { trip, revised, newTrip, planning } = await api('/agent/confirm', { method: 'POST', body: { conversationId: convIdRef.current }, headers: { 'Idempotency-Key': confirmKeyRef.current } });
+      setSaved(trip); savedRef.current = true;
       if (revised) {
         const p = previewOf(r);
-        onRouteChanged({ trip, stops: p.stops, route: trip.route ?? r.route, arriveBy: p.arriveBy, newTrip });
-        if (byVoice === true) say('Route updated.');
+        onRouteChanged({ trip, stops: p.stops, route: trip.route ?? r.route, arriveBy: p.arriveBy, newTrip, planning });
+        if (planning) { onSaved(trip); if (byVoice === true) say('Plan updated and saved. Do you want to start navigation?', { expect: 'start_navigation' }); }
+        else if (byVoice === true) say('Route updated.');
       } else {
         onSaved(trip);
         if (byVoice === true) say('Saved. Do you want to start navigation?', { expect: 'start_navigation' });
@@ -139,10 +153,20 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
     finally { setBusy(false); }
   }
 
-  function reset() {
-    awaiting.current = null;
-    setConvId(null); convIdRef.current = null; resultRef.current = null; setResult(null); setSaved(null); setText(''); setError(null); onPreview(null);
+  // Back to the plan that is still waiting (after a follow-up question or a misheard reply).
+  function showPlan() {
+    const p = lastPlanRef.current;
+    if (!p) return;
+    setResult(p); resultRef.current = p;
   }
+
+  function reset() {
+    awaiting.current = null; setLastPlan(null); lastPlanRef.current = null; savedRef.current = false;
+    setConvId(null); convIdRef.current = null; resultRef.current = null; setResult(null); setSaved(null); setText(''); setError(null); onPreview(null);
+    onActive(false);
+  }
+  // "New trip" clears everything (AI plan, manual planner, navigation) when the page provides it.
+  const newTrip = () => { voice.stopSpeaking(); if (onNewTrip) onNewTrip(); else reset(); };
 
   return (
     <section className="agent">
@@ -162,7 +186,7 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
               {voice.active ? '■' : '🎤'}
             </button>
           )}
-          {result && <button type="button" onClick={reset}>New trip</button>}
+          {(result || canReset) && <button type="button" onClick={newTrip}>New trip</button>}
         </div>
       </form>
       {(voice.active || voice.transcribing) && (
@@ -220,6 +244,13 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
         </div>
       )}
 
+      {lastPlan && !savedRef.current && (result?.status === 'clarify' || result?.status === 'answer') && (
+        <div className="pending-plan hint">
+          Your plan is unchanged: {[lastPlan.plan.origin.label, ...lastPlan.plan.waypoints.map((w) => w.label), lastPlan.plan.destination.label].join(' → ')}.
+          {' '}<button type="button" className="link" onClick={showPlan}>Show plan</button>
+        </div>
+      )}
+
       {result?.status === 'proposed' && (
         <div className="bubble">
           <p>{result.summary}</p>
@@ -269,10 +300,11 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
             </details>
           )}
           <p className="hint">Route data: <SourceBadge source={result.route.source} />{!result.route.trafficAware && ' · no live traffic'}</p>
-          {(result.revisesTripId || result.revisesActiveRoute) && !saved && <p className="hint">This changes the trip you are driving. Confirm to switch to the new route from where you are now ({result.revisesTripId ? 'saved as a new version of the trip' : 'and save it to history'}).</p>}
-          {saved ? <p className="ok">{result.revisesTripId ? `Route updated — saved as version ${saved.version} of this trip.` : result.revisesActiveRoute ? 'Route updated — you are now following the new route. Saved to history.' : 'Saved to history.'}</p> : (
+          {result.revisesPlan && !saved && <p className="hint">This changes your current plan. Confirm to replace it ({result.revisesTripId ? 'saved as a new version of the trip' : 'and save it to history'}).</p>}
+          {result.revisesActiveRoute && !saved && <p className="hint">This changes the trip you are driving. Confirm to switch to the new route from where you are now ({result.revisesTripId ? 'saved as a new version of the trip' : 'and save it to history'}).</p>}
+          {saved ? <p className="ok">{result.revisesPlan ? (result.revisesTripId ? `Plan updated — saved as version ${saved.version} of this trip.` : 'Plan updated — saved to history.') : result.revisesTripId ? `Route updated — saved as version ${saved.version} of this trip.` : result.revisesActiveRoute ? 'Route updated — you are now following the new route. Saved to history.' : 'Saved to history.'}</p> : (
             <div className="row">
-              <button className={`primary ${driving ? 'big' : ''}`} disabled={busy} onClick={confirm}>{result.revisesTripId || result.revisesActiveRoute ? 'Confirm change' : 'Confirm & save'}</button>
+              <button className={`primary ${driving ? 'big' : ''}`} disabled={busy} onClick={confirm}>{result.revisesTripId || result.revisesActiveRoute || result.revisesPlan ? 'Confirm change' : 'Confirm & save'}</button>
               <button type="button" onClick={() => onUseManually(result.plan)}>Edit manually</button>
             </div>
           )}
@@ -331,5 +363,6 @@ function previewOf(r) {
     polyline: r.route.polyline,
     route: r.route,
     arriveBy: p.arriveBy,
+    revises: Boolean(r.revisesPlan), // a proposed change to the plan on screen
   };
 }

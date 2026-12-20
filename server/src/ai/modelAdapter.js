@@ -100,7 +100,7 @@ export function createE2EModel() {
         : { tool: 'ask_clarification', args: { question: 'Which mall?', optionPlaceIds: ['mock-avalon-mall', 'mock-village-mall'] } };
     }
     // Mid-trip change: only when the server passed the active trip (system prompt says ACTIVE NAVIGATION).
-    if (/add a pharmacy after the gas station/i.test(user) && /ACTIVE NAVIGATION/.test(String(messages[0]?.content))) {
+    if (/add a pharmacy after the gas station/i.test(user) && /ACTIVE NAVIGATION|PLAN ON SCREEN/.test(String(messages[0]?.content))) {
       const gas = String(messages[0].content).match(/Remaining stops in order: .*?\(placeId ([^,)\s]+)/)?.[1];
       const dest = String(messages[0].content).match(/Destination: .*?\(placeId ([^)\s]+)\)/)?.[1];
       if (tools.length === 0) return { tool: 'search_nearby_places', args: { nearPlaceId: gas, searches: [{ category: 'pharmacy', requireAccessibleParking: false }] } };
@@ -116,11 +116,12 @@ export function createE2EModel() {
       return { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: g.selectedPlaceId, stops: [], arriveByLocalTime: null, maxDetourMin: null, budgetCad: null, objective: 'fastest', summary: 'Heading home.' } };
     }
     // Mid-trip change to a route with no stops yet (e.g. an unsaved manual route): a pharmacy on the way.
-    if (/add a pharmacy on the way/i.test(user) && /ACTIVE NAVIGATION/.test(String(messages[0]?.content))) {
+    if (/add a pharmacy on the way/i.test(user) && /ACTIVE NAVIGATION|PLAN ON SCREEN/.test(String(messages[0]?.content))) {
       const dest = String(messages[0].content).match(/Destination: .*?\(placeId ([^)\s]+)\)/)?.[1];
+      const origin = String(messages[0].content).match(/Start: .*?\(placeId ([^)\s]+)\)/)?.[1] ?? 'current_location';
       if (tools.length === 0) return { tool: 'search_nearby_places', args: { nearPlaceId: dest, searches: [{ category: 'pharmacy', requireAccessibleParking: false }] } };
       const pharmacy = JSON.parse(tools.at(-1).content).results?.[0]?.places?.[0]?.placeId;
-      return { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: dest, arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest',
+      return { tool: 'propose_plan', args: { originPlaceId: origin, destinationPlaceId: dest, arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest',
         stops: [{ placeId: pharmacy, dwellMin: null, priority: 'must' }], summary: 'Added a pharmacy on the way.' } };
     }
     const picked = user.match(/^I choose .+ \(placeId ([^)\s]+)\)/);

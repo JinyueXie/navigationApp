@@ -7,7 +7,7 @@ import { LatLng, PlaceRef } from '../lib/schemas.js';
 import { notFound } from '../lib/errors.js';
 import { navigationUpdate } from '../services/navigation.js';
 import { predictRange, modelTable, MODEL_LABEL } from '../services/etaModel.js';
-import { simulateAhead, addEvent, listEvents, clearEvents, eventsAhead, evaluateDisruption, EVENT_TYPES, hydrate, persist } from '../services/disruptions.js';
+import { simulateAhead, addEvent, listEvents, clearEvents, removeEvent, eventsAhead, evaluateDisruption, EVENT_TYPES, hydrate, persist } from '../services/disruptions.js';
 import { createWeatherService } from '../services/weather.js';
 import { createRoadEvents } from '../services/roadEvents.js';
 import { config } from '../config/index.js';
@@ -75,6 +75,12 @@ export function liveRouter({ weather = defaultWeather, roadEvents = defaultRoadE
 
   r.get('/disruptions', wrap(async (req, res) => { await hydrate(req.user.id); res.json({ events: listEvents(req.user.id) }); }));
   r.delete('/disruptions', wrap(async (req, res) => { await clearEvents(req.user.id); res.status(204).end(); }));
+  // Remove one simulated / reported event (only the user's own; provider events cannot be deleted).
+  r.delete('/disruptions/:id', validate({ params: z.object({ id: z.string().uuid() }) }), wrap(async (req, res) => {
+    await hydrate(req.user.id);
+    if (!(await removeEvent(req.user.id, req.params.id))) throw notFound('Disruption not found or not yours');
+    res.status(204).end();
+  }));
 
   // Demo: put a SIMULATED event on the route ahead of the user.
   r.post('/disruptions/simulate', validate({ body: z.object({ type: EventType, position: LatLng, polyline: Polyline, aheadM: z.number().int().min(100).max(10_000).default(700) }) }),

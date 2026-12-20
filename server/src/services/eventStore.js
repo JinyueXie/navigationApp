@@ -15,6 +15,10 @@ export function createEventStore({ query = dbQuery } = {}) {
         [e.id, userId, e.type, e.title, e.location.lat, e.location.lng, e.radiusM, e.blocking, e.delayS, e.source, e.note, e.reportedAt, e.expiresAt],
       );
     },
+    async remove(userId, id) {
+      const { rowCount } = await query('DELETE FROM disruption_events WHERE user_id = $1 AND id = $2', [userId, id]);
+      return rowCount > 0;
+    },
     async clear(userId) { await query('DELETE FROM disruption_events WHERE user_id = $1', [userId]); },
   };
 }
