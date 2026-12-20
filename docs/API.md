@@ -46,7 +46,7 @@ Codes: `BAD_REQUEST` 400 · `WEAK_PASSWORD` 400 · `UNAUTHORIZED` / `TOKEN_EXPIR
 | GET | `/auth/sessions` | Signed-in devices (label, sign-in method, network prefix, last active, `current`) |
 | DELETE | `/auth/sessions/:id` | Sign out one device (own sessions only) |
 | POST | `/auth/logout-all` | `{includeThisDevice?}` → sign out other devices |
-| POST | `/auth/mfa/setup` · `/auth/mfa/enable` · `/auth/mfa/disable` | TOTP setup (secret + `otpauth://` URI) → enable with a code (returns 10 one-time recovery codes once) → disable with password + code |
+| POST | `/auth/mfa/setup` · `/auth/mfa/enable` · `/auth/mfa/disable` | TOTP setup (secret + `otpauth://` URI, which the client shows as a QR code drawn locally, so the secret never goes to a QR service) → enable with a code (returns 10 one-time recovery codes once) → disable with password + code |
 | GET | `/auth/events` | The user's own recent security activity |
 | GET | `/auth/dev/outbox` | **Simulated** email inbox (dev/test only; 404 in production) |
 | POST | `/auth/dev-login` | Passwordless dev login (disabled in production) |
