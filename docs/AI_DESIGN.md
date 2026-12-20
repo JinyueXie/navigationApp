@@ -81,6 +81,8 @@ Measured with the real model and the simulated maps provider (`npm run ai:smoke`
 | user testing | Browser speech recognition misheard names; the assistant could not be interrupted | Own recording + VAD + OpenAI transcription with place-name hints; barge-in in conversation mode; sliding-window VAD (a strict consecutive count never fired on real speech with syllable gaps) |
 | v1.4 (real-model eval) | C16 failed: the simulated "flaky" provider failed every other call, so `optimize_stops` (two provider calls per attempt) failed on every retry. A simulator design flaw, not model behaviour | Simulated flaky provider now fails occasionally (1st, then every 10th call); check accepts recovery by any tool |
 
+| user testing | A change asked while driving a route that had not been saved planned a new trip as a preview; navigation did not change | The client sends the remaining stops; the server re-verifies them, plans from the current position, and Confirm switches the live route (API tests, E2E journey 6); prompt v1.11 |
+| user testing (run logs) | "my workplace" did not find the place saved as "Work": only exact labels matched, so the model searched Google instead | Labels are matched with possessives and everyday synonyms; the server checks all saved places when the model geocodes a personal place; matched places reach the model with their placeId (eval C34) |
 Each finding has a scripted regression test, so it cannot silently return.
 
 ## 8. Known weaknesses

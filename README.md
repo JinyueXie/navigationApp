@@ -119,9 +119,35 @@ docs/                 architecture, AI design, security, evaluation, database, A
 ```
 
 ## My role and AI coding tools used
-<!-- Fill this in honestly in your own words before submitting. The brief asks what YOU designed,
-     implemented and verified, and which AI coding tools you used. Example structure: -->
-- **Designed:** _…_
-- **Implemented:** _…_
-- **Verified:** ran all tests locally and in CI, tested the real OpenAI model, found and fixed 3 issues (see `docs/AI_DESIGN.md` §7), ran the evaluation suite.
-- **AI coding tools used:** _e.g. Claude (Anthropic) for …_
+
+**Summary:** I owned the product: scope, decisions, data sources, testing and verification. Most of the code and the first drafts of the documents were written by Claude Code while I directed and reviewed the work.
+
+- **Designed (decisions I made):**
+  - Which capabilities to build beyond A: B (constraints, budget, scenic), D (memory) and the others, and how far to take each in five days.
+  - Free or low-cost data wherever possible, to keep API cost down:
+    - Statistics Canada fuel prices, called at most once a day.
+    - OpenStreetMap scenic data, imported once.
+    - Road closures from 511 NL. I found the keyless Open511 API myself while my 511 NL API key was pending.
+  - Privacy rules: explicit preferences only, nothing inferred, no location history, deletion everywhere. The assessment PDF stays out of the repository.
+  - What the UI should look like and feel like, e.g. the map-inspired sign-in page and the driving-mode behaviour.
+- **Implemented (with Claude Code):**
+  - I set up the accounts and keys (OpenAI, Google Maps), the local PostgreSQL in Docker and the environment.
+  - I ran the app and gave Claude Code the requirements, then reviewed its changes, asked for changes, and decided what was committed and pushed.
+  - The code was written mostly by Claude Code to my instructions.
+- **Verified:**
+  - I tested the app by hand in the browser with real Google data and with simulated data, and found bugs that the automated tests had missed:
+    - raw place ids shown in the planner's replies
+    - the same place listed several times
+    - speech misheard, and replies that could not be interrupted
+    - the mic button behaviour
+    - a stop-ordering bug
+    - a change made while driving that did not update navigation
+    - saved places found only by their exact name
+
+    Each one was fixed and given a regression test (see `docs/AI_DESIGN.md` §7).
+  - I ran the test suites, the evaluation suite and the real-model evaluation (35/35, cost about $0.24 a run).
+  - I compared the app against the assessment brief several times and had the gaps closed.
+- **AI tools used:**
+  - **Claude Code (Anthropic):** writing and changing code, tests, evaluation cases and documentation; running the tests and builds; making the git commits I approved.
+  - **ChatGPT (OpenAI) and Google Gemini:** used like a search engine, to look up information, understand concepts and APIs, and compare options. Not used to write code in this repository.
+  - **OpenAI API:** the models inside the app: the trip planner (gpt-5.4-mini), speech transcription and sign reading. This is part of the product, not a coding tool.
