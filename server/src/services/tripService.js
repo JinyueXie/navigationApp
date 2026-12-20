@@ -6,8 +6,10 @@ import { notFound, conflict } from '../lib/errors.js';
 
 // The server decides provenance; a client cannot label its own coordinates as "verified".
 const isOsm = (p) => typeof p.placeId === 'string' && p.placeId.startsWith('osm:'); // scenic via-point (OpenStreetMap)
+// Point on a shorter alternative route (lowest-energy goal): a coordinate taken from the provider's route, not a place.
+const isRouteVia = (p) => typeof p.placeId === 'string' && p.placeId.startsWith('energy-via:');
 const sourceOf = (p) => (!p.placeId ? 'user' : isOsm(p) ? 'provider' : maps.name === 'mock' ? 'simulated' : 'provider');
-const providerOf = (p) => (!p.placeId ? null : isOsm(p) ? 'openstreetmap' : maps.name);
+const providerOf = (p) => (!p.placeId ? null : isOsm(p) ? 'openstreetmap' : isRouteVia(p) ? 'route' : maps.name);
 // Privacy: a start point that is the user's own position (no placeId) is stored rounded to ~100 m,
 // so trip history is not a precise location history. Verified places keep their exact coordinates.
 const round3 = (v) => Math.round(v * 1000) / 1000;

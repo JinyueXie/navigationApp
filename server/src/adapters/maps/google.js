@@ -87,7 +87,7 @@ export function createGoogleAdapter({ apiKey }) {
         .sort((a, b) => a.distanceM - b.distanceM);
     },
 
-    async computeRoute({ origin, destination, waypoints = [], departAt, avoidTolls = false, avoidHighways = false }) {
+    async computeRoute({ origin, destination, waypoints = [], departAt, avoidTolls = false, avoidHighways = false, alternatives = false }) {
       // Use Google's placeId only for Google places; everything else (current location, typed points) by coordinates.
       const wp = (p) => (p.placeId && p.provider === 'google' ? { placeId: p.placeId } : { location: { latLng: { latitude: p.lat, longitude: p.lng } } });
       const body = {
@@ -100,6 +100,8 @@ export function createGoogleAdapter({ apiKey }) {
         units: 'METRIC',
       };
       if (departAt && new Date(departAt) > new Date()) body.departureTime = new Date(departAt).toISOString();
+      // Alternative routes (Google allows them only without intermediate stops); same request, same price.
+      if (alternatives && !waypoints.length) body.computeAlternativeRoutes = true;
       const data = await call('https://routes.googleapis.com/directions/v2:computeRoutes', {
         method: 'POST', body,
         fieldMask: 'routes.duration,routes.staticDuration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.duration,routes.legs.distanceMeters',
@@ -110,7 +112,10 @@ export function createGoogleAdapter({ apiKey }) {
       // Google omits zero values (proto3 JSON): a 0 m route or leg (e.g. a round trip's direct "start = end" baseline,
       // or a stop at the start point) has no distanceMeters field. That is 0, not malformed data.
       const metres = (m) => (m == null ? 0 : m);
+      const others = (data.routes ?? []).slice(1).filter((a) => a?.polyline?.encodedPolyline)
+        .map((a) => ({ distanceM: metres(a.distanceMeters), durationS: secs(a.duration), polyline: a.polyline.encodedPolyline }));
       return {
+        ...(alternatives ? { alternatives: others } : {}),
         provider: 'google',
         source: 'provider',
         trafficAware: true,

@@ -65,7 +65,7 @@ describe('planner: usual destinations and saved routing preferences', () => {
     expect(r.status).toBe('proposed');
     expect(r.plan.destination.placeId).toBe(AVALON.placeId);
     expect(r.usedSavedPlaces).toEqual([{ label: 'Home', name: AVALON.name }]);
-    expect(r.explanation[0]).toBe(`"Home" is one of your saved places: ${AVALON.name}.`);
+    expect(r.explanation[1]).toBe(`"Home" is one of your saved places: ${AVALON.name}.`);
     const system = model.calls[0].find((m) => m.role === 'system').content;
     expect(system).toContain('Saved places the user mentioned');
     expect(system).toContain('"Home"');

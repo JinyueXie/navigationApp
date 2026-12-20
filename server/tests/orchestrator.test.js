@@ -189,7 +189,7 @@ describe('Scenario: constraint conflict (impossible deadline)', () => {
       ] },
       { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops, arriveByLocalTime: '08:50', maxDetourMin: null, objective: 'fastest', summary: 'Tight.' } },
     ]);
-    const r = await run(model, { message: 'Visit gas, pharmacy and coffee, and arrive in 20 minutes' });
+    const r = await run(model, { message: 'Visit gas, maybe a pharmacy, coffee if possible, and arrive in 20 minutes' });
     expect(r.status).toBe('proposed');
     expect(r.feasibility.feasible).toBe(false);
     expect(r.feasibility.dwellS).toBe((5 + 10 + 15) * 60);

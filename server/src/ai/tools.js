@@ -420,7 +420,7 @@ export const tools = {
         }
       }
 
-      explanation.push(`The stops add ${Math.max(0, detourOf(best))} min of driving compared with going straight to ${dest.name}.`);
+      if (wps.length) explanation.push(`The stops add ${Math.max(0, detourOf(best))} min of driving compared with going straight to ${dest.name}.`);
       const report = constraintReport({ waypoints: wps, route: best.route, directRoute: direct.route, feasibility: best.feasibility, arriveBy, maxDetourMin: args.maxDetourMin, departMs, utcOffsetMin: ctx.utcOffsetMin, requests, dropped });
       ctx.lastOptimization = { destinationPlaceId: dest.placeId, placeIds: wps.map((w) => w.placeId), explanation, rejected: choice.rejected, dropped, requests, maxDetourMin: args.maxDetourMin, budgetCad: args.budgetCad, directRoute: direct.route };
       const cost = costOf(ctx, best.route, args.budgetCad);

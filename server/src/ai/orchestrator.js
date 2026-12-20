@@ -15,10 +15,11 @@ import { AppError } from '../lib/errors.js';
 import { redactText, redactValue } from '../lib/redact.js';
 import { isoToLocalLabel } from '../lib/time.js';
 import { checkFeasibility } from '../services/planning.js';
-import { constraintReport } from '../services/constraints.js';
+import { constraintReport, PARKING_FLAG_NOT_FOR_FUELING } from '../services/constraints.js';
 import { predictRange } from '../services/etaModel.js';
 import { notesForPlaces } from '../services/retrieval.js';
 import { planScenic } from '../services/scenic.js';
+import { GOALS, effectiveGoal, goalLine, lowestEnergyRoute, priorityFromWords, STOP_CATEGORIES } from '../services/routeGoal.js';
 import { costOf, routeOpts } from './tools.js';
 
 export const LIMITS = {
@@ -229,6 +230,21 @@ async function executeCall(call, ctx, convo) {
     return { status: 'invalid_args', attempts: 0, args: raw, error: `Invalid arguments — ${msg}` };
   }
   const args = parsed.data;
+  // Route goal decided by the server, not the model: the user's words, else their saved default (capability B).
+  const userTexts = convo.messages.filter((m) => m.role === 'user' && typeof m.content === 'string').map((m) => m.content);
+  if (typeof args.objective === 'string') {
+    ctx.goal = effectiveGoal({ requested: args.objective, texts: userTexts, prefs: ctx.prefs });
+    args.objective = ctx.goal.objective;
+  }
+  // Required vs optional stop: from the user's words when they mention the stop ("coffee if possible").
+  if (Array.isArray(args.stops)) {
+    for (const st of args.stops) {
+      const place = ctx.places.get(st.placeId);
+      const category = st.category ?? place?.category ?? STOP_CATEGORIES.find((c) => place?.types?.includes(c));
+      const said = category ? priorityFromWords(category, userTexts) : null;
+      if (said && 'priority' in st) st.priority = said;
+    }
+  }
 
   // Material change gate: saving is only ever done by the user's Confirm button.
   if (tool.requiresConfirmation) {
@@ -278,6 +294,19 @@ async function finalizePlan(out, ctx, convo) {
       ctx.places.set(scenic.via.placeId, scenic.via);
     }
   }
+  // Lowest estimated energy/fuel, trip without stops: compare the provider's alternative routes by distance.
+  let energy = null;
+  if (out.objective === 'lowest_energy' && !wps.length) {
+    energy = await lowestEnergyRoute({ maps: ctx.maps, origin: computed.origin, dest, fastest: route, routeOpts: routeOpts(ctx.prefs),
+      consumption: ctx.prefs.fuel_consumption_l_per_100km ?? null,
+      arriveByOk: (r) => checkFeasibility({ driveS: r.durationS, dwellMinutes: [], arriveBy: computed.arriveBy, now: ctx.now() }).feasible !== false });
+    if (energy.via) {
+      stops = [{ placeId: energy.via.placeId, dwellMin: 0, priority: 'prefer' }];
+      wps = [energy.via]; route = energy.route;
+      feasibility = checkFeasibility({ driveS: route.durationS, dwellMinutes: [0], arriveBy: computed.arriveBy, now: ctx.now() });
+      ctx.places.set(energy.via.placeId, energy.via);
+    }
+  }
   const plan = {
     summary: out.summary,
     summaryText: humanizeText(out.summary, ctx.places).text,
@@ -317,6 +346,10 @@ async function finalizePlan(out, ctx, convo) {
   // Local tips for the places in the plan, attached by the server (retrieval; untrusted text, shown with source and date).
   plan.localNotes = notesForPlaces([dest.name, ...plan.waypoints.map((w) => w.name)], ctx.now());
   plan.explanation = matches ? [...opt.explanation] : [];
+  if (energy) plan.explanation.unshift(energy.note);
+  if (out.objective === 'lowest_energy' && wps.some((w) => w.category !== 'route_via')) plan.explanation.unshift('Lowest estimated fuel: stops and their order were compared by total driving distance (fuel use grows with distance), not by time.');
+  if (out.objective === 'fewest_stops' && !(matches && opt.dropped.length)) plan.explanation.unshift('Fewest stops: every stop in this plan was required, so none could be left out.');
+  plan.goal = { objective: out.objective, source: ctx.goal?.source ?? 'request', label: GOALS[out.objective]?.label ?? out.objective };
 
   // Scenic result, in plain words (with the evidence: share of the route near scenic features, extra time).
   if (scenic) {
@@ -349,7 +382,7 @@ async function finalizePlan(out, ctx, convo) {
       detail: c.status === 'estimated' ? `Estimated fuel $${c.fuelCostCad.toFixed(2)} (${c.formula})` : c.note });
     if (c.withinBudget === false) {
       for (const [i, w] of wps.entries()) {
-        if (w.category === 'scenic_via') continue;
+        if (w.category === 'scenic_via' || w.category === 'route_via') continue;
         const rest = wps.filter((_, j) => j !== i);
         try {
           const r = await ctx.maps.computeRoute({ origin: computed.origin, destination: dest, waypoints: rest, ...routeOpts(ctx.prefs) });
@@ -359,7 +392,24 @@ async function finalizePlan(out, ctx, convo) {
       }
     }
   }
-  if (!matches && directRoute) plan.explanation.push(`The stops add ${Math.max(0, Math.round((route.durationS - directRoute.durationS) / 60))} min of driving compared with going straight to ${dest.name}.`);
+  // Accessible goal: say what is known about the destination itself (provider flag; "not reported" is not "no").
+  if (out.objective === 'accessible' && !PARKING_FLAG_NOT_FOR_FUELING.has(dest.category)) {
+    const a = dest.accessibility?.wheelchairAccessibleParking;
+    plan.constraints.push({ constraint: `${dest.name} accessible parking`, priority: 'prefer', status: a == null ? 'unknown' : a ? 'met' : 'violated', detail: a == null ? 'Not reported by the provider: check on arrival' : a ? 'Reported by the provider' : 'Not available according to the provider' });
+  }
+  // Accessible goal: accessible parking for every stop too (when the stop request did not already ask for it).
+  if (out.objective === 'accessible') {
+    for (const w of plan.waypoints) {
+      if (w.category === 'scenic_via' || w.category === 'route_via' || plan.constraints.some((c) => c.constraint.startsWith(`${w.name} accessible parking`) || c.constraint.startsWith(`${w.name}: refuel`))) continue;
+      if (PARKING_FLAG_NOT_FOR_FUELING.has(w.category)) {
+        plan.constraints.push({ constraint: `${w.name}: refuel without leaving the car`, priority: 'prefer', status: 'unknown', detail: 'Ask at the pump: the provider\'s accessible-parking flag covers the store\'s stalls, not the fuel lanes [N009]' });
+        continue;
+      }
+      const a = w.accessibility?.wheelchairAccessibleParking;
+      plan.constraints.push({ constraint: `${w.name} accessible parking`, priority: 'prefer', status: a == null ? 'unknown' : a ? 'met' : 'violated', detail: a == null ? 'Not reported by the provider: check on arrival' : a ? 'Reported by the provider' : 'Not available according to the provider' });
+    }
+  }
+  if (!matches && directRoute && wps.length) plan.explanation.push(`The stops add ${Math.max(0, Math.round((route.durationS - directRoute.durationS) / 60))} min of driving compared with going straight to ${dest.name}.`);
   if (matches && opt.rejected.length) plan.rejected = opt.rejected.slice(0, 6);
 
   if (feasibility.feasible === false) {
@@ -381,6 +431,7 @@ async function finalizePlan(out, ctx, convo) {
       } catch { /* alternative not available; skip */ }
     }
   }
+  plan.explanation.unshift(goalLine(ctx.goal ?? { objective: out.objective, source: 'request' }));
   return plan;
 }
 
@@ -411,6 +462,7 @@ function proposedResult(plan) {
     revisesPlan: Boolean(plan.activeTrip?.planning), // changes the plan on screen (before driving)
     cost: plan.cost ?? null,
     scenic: plan.scenic ?? null,
+    goal: plan.goal ?? null,
     usedSavedPlaces: plan.usedSavedPlaces ?? [],
   };
 }

@@ -194,7 +194,8 @@ describe('planner: budget and scenic in the proposed plan', () => {
     const r = await run(propose({ objective: 'scenic', stops: [] }), { scenic: scenicIndex() });
     expect(r.scenic).toMatchObject({ available: true, via: 'Test Lookout' });
     expect(r.plan.waypoints).toContainEqual(expect.objectContaining({ placeId: 'osm:node/9', category: 'scenic_via' }));
-    expect(r.explanation[0]).toMatch(/^Scenic route via Test Lookout: \d+% of the drive/);
+    expect(r.explanation[0]).toMatch(/^Route goal: Scenic/);
+    expect(r.explanation[1]).toMatch(/^Scenic route via Test Lookout: \d+% of the drive/);
     const path = decodePolyline(r.route.polyline);
     expect(path.some((p) => Math.abs(p.lat - 47.5815) < 0.001 && Math.abs(p.lng + 52.756) < 0.001)).toBe(true);
   });
