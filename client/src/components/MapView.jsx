@@ -4,8 +4,14 @@ import { decodePolyline } from '../lib/polyline.js';
 
 const DEFAULT_CENTER = [47.5615, -52.7126]; // St. John's, NL — used only when no location is available
 
-function FitBounds({ points, follow, me }) {
+function FitBounds({ points, follow, me, visible }) {
   const map = useMap();
+  // The map was hidden (another tab): Leaflet must re-measure its size, then show the route again.
+  useEffect(() => {
+    if (!visible) return;
+    map.invalidateSize();
+    if (!follow && points.length > 1) map.fitBounds(points, { padding: [40, 40], animate: false });
+  }, [visible]);
   // While navigating, keep the current position in view without re-zooming every tick.
   useEffect(() => { if (follow && me && !map.getBounds().pad(-0.2).contains([me.lat, me.lng])) map.panTo([me.lat, me.lng], { animate: false }); }, [follow, me?.lat, me?.lng]);
   useEffect(() => {
@@ -18,7 +24,7 @@ function FitBounds({ points, follow, me }) {
 
 const COLORS = { origin: '#1d7a46', waypoint: '#c47f00', destination: '#b3261e', me: '#1a57d6' };
 
-export function MapView({ stops = [], polyline, me, follow = false, hazards = [] }) {
+export function MapView({ stops = [], polyline, me, follow = false, hazards = [], visible = true }) {
   const line = polyline ? decodePolyline(polyline) : [];
   const stopPts = stops.map((s) => [s.lat, s.lng]);
   const fitPts = line.length ? line : me ? [[me.lat, me.lng], ...stopPts] : stopPts;
@@ -44,7 +50,7 @@ export function MapView({ stops = [], polyline, me, follow = false, hazards = []
           <Tooltip>You (±{me.accuracyM ?? '?'} m)</Tooltip>
         </CircleMarker>
       )}
-      <FitBounds points={fitPts} follow={follow} me={me} />
+      <FitBounds points={fitPts} follow={follow} me={me} visible={visible} />
     </MapContainer>
   );
 }

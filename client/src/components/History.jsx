@@ -3,7 +3,7 @@ import { api } from '../lib/api.js';
 import { fmtDistance, fmtDuration } from '../lib/polyline.js';
 
 // Trip history with user controls: view, delete one, delete all, retention setting.
-export function History({ user, onUserChange }) {
+export function History({ user, onUserChange, onOpen }) {
   const [trips, setTrips] = useState(null);
   const [error, setError] = useState(null);
 
@@ -39,6 +39,7 @@ export function History({ user, onUserChange }) {
       {trips?.length === 0 && <p className="hint">No saved trips.</p>}
       {trips?.length > 0 && (
         <>
+          <p className="hint">Open a trip to see it on the map and start navigation. The route is recalculated with current traffic.</p>
           <table>
             <thead><tr><th>Date</th><th>Destination</th><th>Stops</th><th>Distance</th><th>Duration</th><th /></tr></thead>
             <tbody>
@@ -49,7 +50,10 @@ export function History({ user, onUserChange }) {
                   <td>{t.waypoint_count}</td>
                   <td>{t.distance_m != null && fmtDistance(t.distance_m)}</td>
                   <td>{t.duration_s != null && fmtDuration(t.duration_s)}</td>
-                  <td><button onClick={() => remove(t.id)}>Delete</button></td>
+                  <td className="row-actions">
+                    {onOpen && <button className="primary" onClick={() => onOpen(t.id)} aria-label={`Open the trip to ${t.destination} in the planner`}>Open</button>}
+                    <button onClick={() => remove(t.id)}>Delete</button>
+                  </td>
                 </tr>
               ))}
             </tbody>

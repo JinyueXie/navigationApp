@@ -226,3 +226,33 @@ test('while planning (not driving): ask the AI to change the manual plan -> conf
   const nav = page.locator('section.nav-panel');
   await expect(nav).toContainText(/Next: .*Pharmacy/);
 });
+
+test('a saved plan survives a tab switch, and a trip opened from History can be navigated', async ({ page, user }) => {
+  await page.getByPlaceholder('e.g. Avalon Mall').fill('Avalon Mall');
+  await page.getByPlaceholder('e.g. Avalon Mall').press('Enter');
+  await page.locator('.place-search ul.candidates button').filter({ hasText: /^Avalon Mall/ }).first().click();
+  await page.getByRole('button', { name: 'Calculate route' }).click();
+  await page.getByRole('button', { name: 'Confirm & save trip' }).click();
+  await expect(page.locator('section.summary')).toContainText('Saved to history.');
+
+  // Another page and back: the plan is still there and can be navigated.
+  await page.getByRole('button', { name: 'Security' }).click();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await expect(page.locator('section.summary')).toContainText('Saved to history.');
+  await expect(page.getByRole('button', { name: '▶ Start navigation' })).toBeVisible();
+
+  // New trip clears it; History > Open brings the saved trip back, recalculated, ready to navigate.
+  await page.locator('section.agent').getByRole('button', { name: 'New trip' }).click();
+  await expect(page.getByRole('button', { name: '▶ Start navigation' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'History & privacy' }).click();
+  await page.getByRole('button', { name: /Open the trip to Avalon Mall/ }).click();
+  await expect(page.locator('section.summary')).toContainText('From your history');
+  await expect(page.locator('.chosen').last()).toContainText('Avalon Mall');
+  await page.getByRole('button', { name: '▶ Start navigation' }).click();
+  await expect(page.locator('section.nav-panel')).toBeVisible();
+
+  // Navigation keeps running while another tab is open.
+  await page.getByRole('button', { name: 'History & privacy' }).click();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await expect(page.locator('section.nav-panel')).toBeVisible();
+});

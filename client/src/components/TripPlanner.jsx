@@ -10,7 +10,7 @@ import { CostBox } from './CostBox.jsx';
 import { fmtDistance, fmtDuration, fmtTime } from '../lib/polyline.js';
 
 // Manual (non-AI) trip planner. This is also the fallback UI when the AI is unavailable.
-export function TripPlanner({ geo, simulated }) {
+export function TripPlanner({ geo, simulated, hidden = false, openTrip = null }) {
   const [origin, setOrigin] = useState(null);
   const [destination, setDestination] = useState(null);
   const [waypoints, setWaypoints] = useState([]);
@@ -27,6 +27,7 @@ export function TripPlanner({ geo, simulated }) {
   const [navView, setNavView] = useState(null);       // { polyline, me } from the navigation panel
   const [agentKey, setAgentKey] = useState(0);         // bumping it starts the AI panel afresh
   const [agentActive, setAgentActive] = useState(false); // the AI panel has a question or plan on screen
+  const [fromHistory, setFromHistory] = useState(null); // a saved trip opened from History: recalculated, then it can be navigated
 
   // Use current location as origin when permission is granted.
   useEffect(() => {
@@ -35,6 +36,35 @@ export function TripPlanner({ geo, simulated }) {
 
   // Any edit invalidates the computed plan and starts a new draft.
   useEffect(() => { setPlan(null); setSaved(null); setIdemKey(crypto.randomUUID()); }, [origin, destination, waypoints, arriveBy]);
+
+  // A trip opened from History: put its stops in the planner (the start is the current location if it was then),
+  // recalculate the route with current traffic, and keep the saved trip so navigation and changes revise it.
+  useEffect(() => {
+    if (!openTrip) return;
+    let cancelled = false;
+    setError(null);
+    api(`/trips/${openTrip.id}`).then(({ trip }) => {
+      if (cancelled) return;
+      if (navigating && !confirm('End the current navigation and open this trip?')) return;
+      const ref = (s) => ({ ...(s.provider_place_id && s.provider !== 'route' ? { placeId: s.provider_place_id } : {}), label: s.label, address: s.address ?? undefined, lat: s.lat, lng: s.lng, source: s.source,
+        ...(STOP_CATEGORIES.includes(s.category) ? { category: s.category } : {}), ...(s.kind === 'waypoint' ? { dwellMin: Math.round((s.dwell_s ?? 0) / 60) } : {}) });
+      const o = trip.stops.find((s) => s.kind === 'origin');
+      const wasHere = o && !o.provider_place_id && o.source === 'user';
+      newTrip();
+      setOrigin(wasHere && geo.position ? { label: 'Current location', ...geo.position, source: 'user' } : o ? ref(o) : null);
+      setDestination(ref(trip.stops.find((s) => s.kind === 'destination')));
+      setWaypoints(trip.stops.filter((s) => s.kind === 'waypoint').map(ref));
+      setFromHistory(trip); // the past deadline is not reused; set a new one if needed
+    }).catch((e) => !cancelled && setError(`Could not open the trip: ${e.message}`));
+    return () => { cancelled = true; };
+  }, [openTrip?.nonce]);
+  // After its stops are in place (the edit effect above has run), calculate the route and mark it as the saved trip.
+  useEffect(() => {
+    if (!fromHistory || !origin || !destination) return;
+    const trip = fromHistory;
+    setFromHistory(null);
+    computeRoute().then((ok) => { if (ok) setSaved({ ...trip, fromHistory: true }); });
+  }, [fromHistory, origin, destination, waypoints]);
 
   const stops = useMemo(() => [
     origin && { ...origin, kind: 'origin' },
@@ -57,7 +87,7 @@ export function TripPlanner({ geo, simulated }) {
 
   async function computeRoute() {
     setBusy(true); setError(null);
-    try { setPlan(await api('/routes', { method: 'POST', body: body() })); }
+    try { setPlan(await api('/routes', { method: 'POST', body: body() })); return true; }
     catch (e) { setError(`Could not calculate the route: ${e.message}. Your stops are kept — try again.`); }
     finally { setBusy(false); }
   }
@@ -124,7 +154,7 @@ export function TripPlanner({ geo, simulated }) {
   const move = (i, d) => setWaypoints((w) => { const c = [...w]; [c[i], c[i + d]] = [c[i + d], c[i]]; return c; });
 
   return (
-    <div className="planner">
+    <div className="planner" hidden={hidden} style={hidden ? { display: 'none' } : undefined}>
       <aside className="panel">
         {navigating ? (
           <NavigationPanel key={navigating.session} active={navigating} onView={setNavView} onExit={() => { setNavigating(null); setNavView(null); }} onFinish={newTrip} />
@@ -211,16 +241,19 @@ export function TripPlanner({ geo, simulated }) {
             </p>
             {showAi && <p className="hint">A change to this plan is proposed above: confirm it there, or keep this plan.</p>}
             {saved
-              ? <p className="ok">Saved to history.</p>
+              ? <p className="ok">{saved.fromHistory ? `From your history (saved ${new Date(saved.created_at).toLocaleDateString()}). Route recalculated with current traffic.` : 'Saved to history.'}</p>
               : <button className="primary" disabled={busy} onClick={saveTrip}>Confirm &amp; save trip</button>}
           </section>
         )}
         {simulated && <p className="sim-banner">Maps provider is in SIMULATED mode — places and times are demo data.</p>}
       </aside>
-      <MapView stops={navigating ? navigating.stops : showAi ? aiPreview.stops : stops} polyline={navView?.polyline ?? (showAi ? aiPreview.polyline : plan?.route.polyline)} me={navView?.me ?? geo.position} follow={Boolean(navView)} hazards={navView?.hazards ?? []} />
+      <MapView visible={!hidden} stops={navigating ? navigating.stops : showAi ? aiPreview.stops : stops} polyline={navView?.polyline ?? (showAi ? aiPreview.polyline : plan?.route.polyline)} me={navView?.me ?? geo.position} follow={Boolean(navView)} hazards={navView?.hazards ?? []} />
     </div>
   );
 }
+
+// Stop types the route API accepts (a scenic or shorter-road via point from an AI plan is kept as a plain point).
+const STOP_CATEGORIES = ['gas_station', 'electric_vehicle_charging_station', 'cafe', 'pharmacy', 'restaurant', 'parking', 'shopping_mall', 'grocery_store'];
 
 function LocationNotice({ geo }) {
   if (geo.status === 'requesting') return <p className="hint">Getting your location…</p>;

@@ -13,6 +13,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [health, setHealth] = useState(null);
   const [tab, setTab] = useState('plan');
+  const [openTrip, setOpenTrip] = useState(null); // a trip from History to load into the planner: { id, nonce }
   const [checking, setChecking] = useState(true);
   const geo = useGeolocation();
 
@@ -51,8 +52,9 @@ export default function App() {
         <button className="link" onClick={logout}>Sign out</button>
       </header>
       {health?.status === 'down' && <p className="error banner">Server unreachable. Check that the API is running.</p>}
-      {tab === 'plan' && <TripPlanner geo={geo} simulated={health?.maps?.simulated} />}
-      {tab === 'history' && <div className="history"><Preferences /><History user={user} onUserChange={setUser} /></div>}
+      {/* The planner stays mounted on other tabs, so a plan, the AI conversation and navigation survive a tab switch. */}
+      <TripPlanner geo={geo} simulated={health?.maps?.simulated} hidden={tab !== 'plan'} openTrip={openTrip} />
+      {tab === 'history' && <div className="history"><Preferences /><History user={user} onUserChange={setUser} onOpen={(id) => { setOpenTrip({ id, nonce: crypto.randomUUID() }); setTab('plan'); }} /></div>}
       {tab === 'security' && <Security user={user} onUserChange={setUser} onSignedOut={signedOut} />}
       {tab === 'admin' && user.role === 'admin' && <Admin />}
     </div>
