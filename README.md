@@ -68,7 +68,7 @@ Without an OpenAI key the app runs in manual mode, which is also the AI fallback
 ## Tests and evaluation
 ```bash
 cd server
-npm test               # 255 tests: unit (planning, geo, navigation, place resolution, auth crypto), orchestrator scenarios, API + auth + real PostgreSQL, eval gate
+npm test               # 258 tests: unit (planning, geo, navigation, place resolution, auth crypto), orchestrator scenarios, API + auth + real PostgreSQL, eval gate
 npm run eval           # 35 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
 npm run eval:openai    # same cases with the real model (a few cents) -> adds a column to docs/EVAL_RESULTS.md
 npm run ai:smoke       # one real-model run with the full trace (simulated maps)
@@ -149,6 +149,7 @@ docs/                 architecture, AI design, security, evaluation, database, A
     - the saved *Default route goal* was only a hint to the model ("lowest energy" gave the same route as "fastest"), and the model marked the same stop required in one run and optional in the next, so "fewest stops" could drop a stop you asked for
     - a saved plan was lost after visiting another tab (the planner was unmounted, which also ended navigation); now the planner stays mounted, and a trip can be reopened from History
     - after rerouting around one road closure, the bypass for a second closure led back through the first (real roads: the side road rejoins the main road), or no bypass was found; now every reroute avoids all active closures, adds a bypass for each closure it would still cross, and tries farther out when a bypass point snaps back onto the closed road
+    - saying or typing "Confirm change" (the button's own words) reached the AI as a new request, and it replied "your trip is set to…" although nothing was changed; now any short confirm phrase applies the waiting plan exactly as the button does, and the server never sends it to the model
 
     Each one was fixed and given a regression test (see `docs/AI_DESIGN.md` §7).
   - I ran the test suites, the evaluation suite and the real-model evaluation (35/35, cost about $0.24 a run).
