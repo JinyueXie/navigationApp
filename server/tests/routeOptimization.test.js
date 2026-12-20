@@ -66,3 +66,43 @@ test('when straight lines and real roads disagree, the real driving time decides
   expect(out.recommendedStops.map((s) => s.name)).toEqual(['Highway Grocery']);
   expect(out.explanation.join(' ')).toMatch(/Compared \d+ route options on real roads: Highway Grocery takes \d+ min .* via Riverside Grocery/);
 });
+
+// ---- Found in user testing: "I still couldn't add a verified gas stop with accessible parking" ----
+// Google reports accessible parking for almost no gas station (0 of 39 around St. John's), and at a gas station
+// that flag is about the store's stalls, not the fuel lanes.
+const gas = (placeId, name, lat, lng, accessible = null) => ({ placeId, name, lat, lng, types: ['gas_station'], source: 'simulated', ...(accessible === null ? {} : { accessibility: { wheelchairAccessibleParking: accessible } }) });
+const cafe = (placeId, name, lat, lng, accessible = null) => ({ placeId, name, lat, lng, types: ['cafe'], source: 'simulated', ...(accessible === null ? {} : { accessibility: { wheelchairAccessibleParking: accessible } }) });
+const planStop = (maps, category, { requireAccessibleParking = true } = {}) => {
+  const model = createScriptedAdapter([
+    { tool: 'geocode_place', args: { query: 'Airport' } },
+    { tool: 'optimize_stops', args: { originPlaceId: 'current_location', destinationPlaceId: 'airport', stops: [{ category, priority: 'must', requireAccessibleParking, fuelType: null, dwellMin: null }], keepOrder: true, objective: 'fastest', arriveByLocalTime: null, maxDetourMin: null } },
+    { content: 'done' },
+  ]);
+  return runAgent({ model, maps, user: { id: 'u1' }, prefs: {}, message: 'stop on the way to the airport', location: HOME, utcOffsetMin: -210, now: () => NOW, timeoutMs: 500 })
+    .then(() => JSON.parse(model.calls.at(-1).filter((m) => m.role === 'tool').at(-1).content));
+};
+
+test('accessible parking asked: a gas station is never excluded by the store-parking flag; full-service (North Atlantic) is preferred', async () => {
+  const maps = fakeMaps([AIRPORT, gas('irving', 'Irving Oil', 47.501, -52.70, false), gas('na', 'North Atlantic', 47.503, -52.69), gas('esso', 'Esso', 47.502, -52.71)]);
+  const out = await planStop(maps, 'gas_station');
+  expect(out.recommendedStops.map((s) => s.name)).toEqual(['North Atlantic']);
+  expect(out.rejectedCandidates).toEqual([]);                                   // nobody excluded for "no accessible parking"
+  expect(out.constraints).toContainEqual(expect.objectContaining({ constraint: 'North Atlantic: refuel without leaving the car', status: 'unknown' }));
+});
+
+test('accessible parking asked: confirmed beats "not reported", "not reported" beats nothing, a confirmed "no" is excluded', async () => {
+  const both = await planStop(fakeMaps([AIRPORT, cafe('unknown', 'Unknown Cafe', 47.501, -52.70), cafe('yes', 'Accessible Cafe', 47.503, -52.69, true)]), 'cafe');
+  expect(both.recommendedStops.map((s) => s.name)).toEqual(['Accessible Cafe']);
+  const onlyUnknown = await planStop(fakeMaps([AIRPORT, cafe('no', 'No Access Cafe', 47.501, -52.70, false), cafe('unknown', 'Unknown Cafe', 47.503, -52.69)]), 'cafe');
+  expect(onlyUnknown.recommendedStops.map((s) => s.name)).toEqual(['Unknown Cafe']);
+  expect(onlyUnknown.rejectedCandidates).toContainEqual({ name: 'No Access Cafe', reason: 'no accessible parking' });
+  expect(onlyUnknown.constraints).toContainEqual(expect.objectContaining({ constraint: 'Unknown Cafe accessible parking', status: 'unknown' }));
+});
+
+test('nothing usable on the way: searches wider around both ends, even in the other direction, instead of giving up', async () => {
+  // Trip east; the only gas station is 20 km WEST of home (outside the normal 10 km search), i.e. the wrong direction.
+  const maps = fakeMaps([AIRPORT, gas('west', 'West Gas', 47.50, -53.165)]);
+  const out = await planStop(maps, 'gas_station', { requireAccessibleParking: false });
+  expect(out.recommendedStops.map((s) => s.name)).toEqual(['West Gas']);
+  expect(out.detourMinutes).toBeGreaterThan(30);                                // the extra time is shown, not hidden
+});

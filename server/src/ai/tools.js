@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { ALLOWED_CATEGORIES } from '../adapters/maps/index.js';
 import { checkFeasibility } from '../services/planning.js';
 import { localTimeToIso, isoToLocalLabel } from '../lib/time.js';
-import { chooseStops, constraintReport, isOpenAt, stopPenalty } from '../services/constraints.js';
+import { chooseStops, constraintReport, isOpenAt, stopPenalty, PARKING_FLAG_NOT_FOR_FUELING, likelyFullService } from '../services/constraints.js';
 import { decodePolyline, pointsAlong } from '../lib/geo.js';
 import { searchNotes } from '../services/retrieval.js';
 import { resolvePlaces } from '../lib/placeResolution.js';
@@ -213,8 +213,15 @@ export const tools = {
       const near = requirePlace(ctx, nearPlaceId);
       const results = [];
       for (const { category, requireAccessibleParking } of searches) {
-        let found = validPlaces(await ctx.maps.searchNearby({ category, near, radiusM: 10000, limit: 5 }));
-        if (requireAccessibleParking) found = found.filter((p) => p.accessibility?.wheelchairAccessibleParking === true);
+        let found = validPlaces(await ctx.maps.searchNearby({ category, near, radiusM: 10000, limit: requireAccessibleParking ? 20 : 5 }));
+        if (requireAccessibleParking && !PARKING_FLAG_NOT_FOR_FUELING.has(category)) {
+          // Only a confirmed "no" is removed; "not reported" stays (after the confirmed ones), labelled for the user.
+          const flag = (p) => p.accessibility?.wheelchairAccessibleParking ?? null;
+          found = found.filter((p) => flag(p) !== false).sort((a, b) => Number(flag(b) === true) - Number(flag(a) === true)).slice(0, 5);
+        } else if (requireAccessibleParking) {
+          // Gas station: the parking flag is about the store's stalls; full-service pumping is what matters (N009).
+          found = found.sort((a, b) => Number(likelyFullService(b)) - Number(likelyFullService(a))).slice(0, 5);
+        }
         found.forEach((p) => ctx.places.set(p.placeId, p));
         results.push({
           category,
@@ -327,10 +334,21 @@ export const tools = {
       //    only), so a stop on the way is found even when it is far from both ends.
       const along = pointsAlong(decodePolyline(direct.route.polyline), { everyM: 4000, max: 3 });
       const searchPoints = [{ near: origin, radiusM: 10000 }, ...along.map((near) => ({ near, radiusM: 3000 })), { near: dest, radiusM: 10000 }];
+      // Asking for 20 results costs the same as 8 (billed per request) and leaves more to choose from after filters.
+      const filtered = (st) => st.requireAccessibleParking || st.fuelType;
+      const usable = (st, p) => !(st.requireAccessibleParking && !PARKING_FLAG_NOT_FOR_FUELING.has(st.category) && p.accessibility?.wheelchairAccessibleParking === false)
+        && !(st.fuelType && Array.isArray(p.fuelTypes) && !p.fuelTypes.includes(st.fuelType));
       const requests = await Promise.all(args.stops.map(async (st) => {
         const seen = new Map();
-        const lists = await Promise.all(searchPoints.map(({ near, radiusM }) => ctx.maps.searchNearby({ category: st.category, near, radiusM, limit: 8 })));
-        for (const list of lists) validPlaces(list).forEach((p) => { ctx.places.set(p.placeId, p); seen.set(p.placeId, p); });
+        const add = (list) => validPlaces(list).forEach((p) => { ctx.places.set(p.placeId, p); seen.set(p.placeId, p); });
+        const lists = await Promise.all(searchPoints.map(({ near, radiusM }) => ctx.maps.searchNearby({ category: st.category, near, radiusM, limit: filtered(st) ? 20 : 8 })));
+        lists.forEach(add);
+        // Nothing usable on the way: look wider around both ends (25 km), in any direction. A stop that is out of
+        // the way is better than none; the route check below shows the extra time honestly.
+        if (![...seen.values()].some((p) => usable(st, p))) {
+          const wide = await Promise.all([origin, dest].map((near) => ctx.maps.searchNearby({ category: st.category, near, radiusM: 25000, limit: 20 }).catch(() => [])));
+          wide.forEach(add);
+        }
         return { ...st, dwellMin: st.dwellMin ?? STOP_MINUTES[st.category] ?? 10, candidates: [...seen.values()] };
       }));
 

@@ -80,6 +80,16 @@
       "source": "Hariat curated notes (demo)",
       "updatedAt": "2026-11-01",
       "ttlDays": 365
+    },
+    {
+      "id": "N009",
+      "title": "Gas stations — accessibility and full-service pumping in St. John's",
+      "places": ["North Atlantic"],
+      "tags": ["accessibility", "accessible", "parking", "gas", "fuel", "full-service", "wheelchair", "pump"],
+      "text": "At gas stations, an \"accessible parking\" or \"no accessible parking\" label applies to the marked blue-zone stalls near the convenience-store entrance, not to the fuel lanes. Several North Atlantic locations in St. John's offer full-service pumping, so you do not have to leave your vehicle to refuel. Ask at the pump: service can vary by location and time of day.",
+      "source": "User travel note (demo)",
+      "updatedAt": "2026-12-20",
+      "ttlDays": 365
     }
   ]
 }

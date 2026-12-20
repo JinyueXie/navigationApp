@@ -58,6 +58,22 @@ export function estimateTimeline(origin, stops, dest, departMs) {
 }
 
 const ACCESSIBLE_PENALTY_S = 600;
+// Accessible parking requested, provider has no data: allowed (the provider has data for few places), but a
+// place where it is confirmed wins unless it is clearly further out of the way.
+const ACCESS_UNKNOWN_PENALTY_S = 300;
+// Gas station, accessibility requested: a station that likely offers full-service pumping is preferred.
+const NO_FULL_SERVICE_PENALTY_S = 180;
+
+/**
+ * At a gas station the provider's "accessible parking" flag describes the marked stalls at the store
+ * entrance, not the fuel lanes: it does not tell whether someone can refuel without leaving the vehicle.
+ * So it never excludes a gas station; full-service pumping is what matters (curated local note N009).
+ */
+export const PARKING_FLAG_NOT_FOR_FUELING = new Set(['gas_station']);
+/** Brands that offer full-service pumping at several St. John's locations (local note N009; not verified per station). */
+const FULL_SERVICE_BRANDS = /\bnorth atlantic\b/i;
+export const likelyFullService = (place) => FULL_SERVICE_BRANDS.test(String(place?.name ?? ''));
+const parkingFlag = (place) => place?.accessibility?.wheelchairAccessibleParking ?? null;
 const CLOSED_OPTIONAL_PENALTY_S = 3600;
 // Candidates kept per stop before the exhaustive search. Ranking by detour alone is only a pre-filter
 // (it ignores the other stops), so keep enough that the globally best combination survives it.
@@ -69,6 +85,10 @@ export function stopPenalty(s, arrivalIso, objective, utcOffsetMin) {
   let penalty = 0;
   if (open === false && s.request.priority !== 'must') penalty += CLOSED_OPTIONAL_PENALTY_S;
   if (objective === 'accessible' && s.place.accessibility?.wheelchairAccessibleParking !== true) penalty += ACCESSIBLE_PENALTY_S;
+  if (s.request.requireAccessibleParking) {
+    if (PARKING_FLAG_NOT_FOR_FUELING.has(s.request.category)) { if (!likelyFullService(s.place)) penalty += NO_FULL_SERVICE_PENALTY_S; }
+    else if (parkingFlag(s.place) !== true) penalty += ACCESS_UNKNOWN_PENALTY_S;
+  }
   return { penalty, closedMust: open === false && s.request.priority === 'must' };
 }
 
@@ -96,7 +116,8 @@ export function chooseStops({ origin, dest, requests, keepOrder, objective = 'fa
   for (const r of requests) {
     if (objective === 'fewest_stops' && r.priority === 'prefer') { dropped.push({ request: r, reason: 'optional stop removed for the "fewest stops" goal' }); continue; }
     const ok = r.candidates.filter((c) => {
-      if (r.requireAccessibleParking && c.accessibility?.wheelchairAccessibleParking !== true) { rejected.push({ name: c.name, reason: 'no accessible parking' }); return false; }
+      // Only a confirmed "no" excludes a place ("not reported" is not "no"); never at a gas station (see above).
+      if (r.requireAccessibleParking && !PARKING_FLAG_NOT_FOR_FUELING.has(r.category) && parkingFlag(c) === false) { rejected.push({ name: c.name, reason: 'no accessible parking' }); return false; }
       if (r.fuelType && Array.isArray(c.fuelTypes) && !c.fuelTypes.includes(r.fuelType)) { rejected.push({ name: c.name, reason: `no ${r.fuelType}` }); return false; }
       return true;
     });
@@ -107,7 +128,10 @@ export function chooseStops({ origin, dest, requests, keepOrder, objective = 'fa
     }
     // keep the smallest-detour candidates (pre-filter only; the combination search below decides)
     const direct = estimateLegS(origin, dest);
-    const ranked = ok.map((c) => ({ c, detour: estimateLegS(origin, c) + estimateLegS(c, dest) - direct })).sort((a, b) => a.detour - b.detour);
+    const accessPenalty = (c) => !r.requireAccessibleParking ? 0
+      : PARKING_FLAG_NOT_FOR_FUELING.has(r.category) ? (likelyFullService(c) ? 0 : NO_FULL_SERVICE_PENALTY_S)
+        : parkingFlag(c) === true ? 0 : ACCESS_UNKNOWN_PENALTY_S;
+    const ranked = ok.map((c) => ({ c, detour: estimateLegS(origin, c) + estimateLegS(c, dest) - direct + accessPenalty(c) })).sort((a, b) => a.detour - b.detour);
     active.push({ ...r, ranked: ranked.slice(0, KEEP_PER_STOP) });
   }
 
@@ -211,9 +235,14 @@ export function constraintReport({ waypoints, route, directRoute, feasibility, a
     const open = isOpenAt(w.openingHours, iso, utcOffsetMin);
     report.push({ constraint: `${w.name} open at arrival`, priority: w.priority ?? 'must', status: open === null ? 'unknown' : open ? 'met' : 'violated', detail: open === null ? 'No opening-hours data from the provider' : open ? 'Open when you arrive' : 'Closed when you arrive' });
     const req = requests.find((r) => r.category === w.category);
-    if (req?.requireAccessibleParking) {
+    if (req?.requireAccessibleParking && PARKING_FLAG_NOT_FOR_FUELING.has(w.category)) {
+      report.push({ constraint: `${w.name}: refuel without leaving the car`, priority: req.priority, status: 'unknown',
+        detail: likelyFullService(w)
+          ? 'Several North Atlantic stations in St. John\'s offer full-service pumping [N009] (not verified for this station: ask at the pump)'
+          : 'Full-service pumping not reported. The provider\'s accessible-parking flag covers the store\'s stalls, not the fuel lanes [N009]' });
+    } else if (req?.requireAccessibleParking) {
       const a = w.accessibility?.wheelchairAccessibleParking;
-      report.push({ constraint: `${w.name} accessible parking`, priority: req.priority, status: a == null ? 'unknown' : a ? 'met' : 'violated', detail: a == null ? 'Not reported by the provider' : a ? 'Reported by the provider' : 'Not available' });
+      report.push({ constraint: `${w.name} accessible parking`, priority: req.priority, status: a == null ? 'unknown' : a ? 'met' : 'violated', detail: a == null ? 'Not reported by the provider: check on arrival' : a ? 'Reported by the provider' : 'Not available' });
     }
     if (req?.fuelType) {
       const has = Array.isArray(w.fuelTypes) ? w.fuelTypes.includes(req.fuelType) : null;
