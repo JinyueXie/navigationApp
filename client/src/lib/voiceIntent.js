@@ -5,13 +5,16 @@ export const CONFIRM_MIN_CONFIDENCE = 0.75; // saving needs a clearer "confirm"
 
 const words = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9' ]/g, ' ').split(/\s+/).filter(Boolean);
 // "confirm", "confirm the route", "yes, confirm it", "save the trip please"… (an explicit word is still required: a bare "yes" does not save).
-const CONFIRM = /^(?:(?:yes|ok|okay|please) )?(?:please )?(?:confirm|confirmed|save)(?: (?:it|that|this|the trip|the route|the plan|route|trip|plan))?(?: please)?$/;
+// Also "OK, let's confirm", "alright, go ahead and confirm it", "I confirm", "yes I want to save the trip".
+const CONFIRM = /^(?:(?:yes|ok|okay|alright|all right|sure|please|right) )*(?:(?:let's|lets|let us|go ahead and|i|i want to|i'd like to|please) )?(?:confirm|confirmed|save)(?: (?:it|that|this|the trip|the route|the plan|route|trip|plan))?(?: (?:please|now))?$/;
 const CANCEL = /^(cancel|stop|never mind|nevermind|no thanks)$/;
 // Answer to "Do you want to start navigation?"
 const YES = /^(?:yes|yeah|yep|yup|sure|ok|okay|go|go ahead|do it|please do|let's go|lets go|start|start it|start now|yes please|sure thing)(?: (?:please|start|start it|start navigation|start the navigation|let's go|go))?(?: please)?$/;
 const NO = /^(?:no|nope|not now|not yet|no thanks|no thank you|later|maybe later|wait)$/;
 // Asked for directly at any time while a route is on screen.
 const START_NAV = /^(?:(?:ok|okay|yes|please) )?(?:start|begin)(?: the)? (?:navigation|navigating|driving|trip|route)(?: now)?(?: please)?$|^navigate(?: now)?$|^take me there$/;
+// "Let's go" / "start now" while a plan is on screen: start driving it (a bare "yes" is not enough).
+const GO = /^(?:(?:ok|okay|alright|all right|yes|so) )?(?:to |just )?(?:let's go|lets go|let us go|let's drive|start now|go now|start|start it|start driving|go go|off we go)(?: now)?(?: please)?$/;
 
 /**
  * Decide what a recognised utterance means in the current conversation state.
@@ -20,7 +23,7 @@ const START_NAV = /^(?:(?:ok|okay|yes|please) )?(?:start|begin)(?: the)? (?:navi
  * @param {{ awaiting?: 'start_navigation'|null, saved?: boolean }} [ctx]  what the app just asked, if anything
  * @returns {{ action: 'confirm'|'select'|'send'|'cancel'|'repeat'|'ask_again'|'ignore'|'start_navigation'|'decline', placeId?, text?, reason?, alternatives? }}
  */
-export function interpret(heard, result, { awaiting = null } = {}) {
+export function interpret(heard, result, { awaiting = null, planPending = false } = {}) {
   const text = String(heard.transcript ?? '').trim();
   const norm = words(text).join(' ');
   if (!norm) return { action: 'ignore', reason: 'nothing heard' };
@@ -37,13 +40,13 @@ export function interpret(heard, result, { awaiting = null } = {}) {
 
   // Consequential action: saving requires an explicit, clearly heard "confirm" while a plan is waiting.
   if (CONFIRM.test(norm)) {
-    if (result?.status !== 'proposed') return { action: 'ask_again', reason: 'There is no plan to confirm yet.' };
+    if (result?.status !== 'proposed' && !planPending) return { action: 'ask_again', reason: 'There is no plan to confirm yet.' };
     if (conf < CONFIRM_MIN_CONFIDENCE) return { action: 'ask_again', reason: 'I did not catch that clearly. Say "confirm" again, or tap Confirm.' };
     return { action: 'confirm' };
   }
 
-  if (START_NAV.test(norm)) {
-    if (result?.status !== 'proposed') return { action: 'ask_again', reason: 'There is no route to start yet.' };
+  if (START_NAV.test(norm) || (GO.test(norm) && (result?.status === 'proposed' || planPending))) {
+    if (result?.status !== 'proposed' && !planPending) return { action: 'ask_again', reason: 'There is no route to start yet.' };
     if (conf >= MIN_CONFIDENCE) return { action: 'start_navigation' };
   }
 
@@ -73,6 +76,33 @@ export function interpret(heard, result, { awaiting = null } = {}) {
   return { action: 'send', text };
 }
 
+/**
+ * Remove what the app itself just said from a transcript: without headphones the mic can pick up the
+ * spoken reply ("Visit the gas. I found a nearby gas stop on the way…"). Any run of 7+ words copied from
+ * the last spoken reply is cut (shorter runs are kept: "number 2, Village Shopping Centre" repeats the options on purpose). Returns the user's own words ('' if it was all echo).
+ */
+const ECHO_MIN_WORDS = 7;
+export function stripEcho(transcript, spoken) {
+  const raw = String(transcript ?? '').trim();
+  const said = words(spoken);
+  if (!raw || said.length < ECHO_MIN_WORDS) return raw;
+  let toks = raw.split(/\s+/);
+  const key = (t) => words(t).join(' ');
+  for (;;) {
+    let best = { len: 0, at: -1 };
+    for (let i = 0; i < toks.length; i++) {
+      for (let j = 0; j < said.length; j++) {
+        let k = 0;
+        while (i + k < toks.length && j + k < said.length && key(toks[i + k]) === said[j + k]) k++;
+        if (k > best.len) best = { len: k, at: i };
+      }
+    }
+    if (best.len < ECHO_MIN_WORDS) break;
+    toks = [...toks.slice(0, best.at), ...toks.slice(best.at + best.len)];
+  }
+  return toks.join(' ').replace(/^[\s,.;:!?-]+|[\s,;:-]+$/g, '').trim();
+}
+
 /** Short spoken version of an agent result (drivers should not need to read the screen). */
 export function spokenReply(result, { driving = false } = {}) {
   if (!result) return '';
@@ -86,9 +116,14 @@ export function spokenReply(result, { driving = false } = {}) {
       return `${clean(result.question)} ${opts.slice(0, 4).map((o, i) => `Number ${i + 1}: ${o}.`).join(' ')} Say the number or the name.`;
     }
     case 'proposed': {
-      const late = result.feasibility?.feasible === false ? ' Note: this misses your deadline.' : '';
       const summary = driving ? clean(result.summary).split(/(?<=[.!?])\s/)[0] : clean(result.summary); // shorter while driving
-      return `${summary}${late} Say "confirm" to save it${driving ? '' : ', or tap Confirm'}.`;
+      if (result.feasibility?.feasible === false) {
+        // Constraint conflict: say WHY (the server's deadline check) and the options (server-computed alternatives).
+        const opts = (result.alternatives ?? []).slice(0, 3).map((a) => clean(a.label));
+        const options = opts.length ? ` Your options: ${opts.map((o, i) => `${i + 1}, ${o}`).join('. ')}.` : '';
+        return `This plan cannot meet your deadline: ${clean(result.feasibility.reason)}.${options} Tell me what to change, for example "skip the coffee", or say "confirm" to keep this plan.`;
+      }
+      return `${summary} Say "confirm" to save it${driving ? '' : ', or tap Confirm'}.`;
     }
     case 'answer': return clean(result.answer);
     case 'fallback': return 'The AI planner is not available right now. Please use the manual planner on screen when it is safe.';
