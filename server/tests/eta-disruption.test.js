@@ -1,7 +1,8 @@
 import { predictRange, simulateTrips, fit } from '../src/services/etaModel.js';
-import { simulateAhead, eventsAhead, evaluateDisruption, addEvent, clearEvents } from '../src/services/disruptions.js';
+import { simulateAhead, eventsAhead, evaluateDisruption, addEvent, clearEvents, blockingEvents, routeAvoiding } from '../src/services/disruptions.js';
+import { progressOnRoute } from '../src/services/navigation.js';
 import { createMockAdapter } from '../src/adapters/maps/mock.js';
-import { encodePolyline } from '../src/lib/geo.js';
+import { encodePolyline, decodePolyline } from '../src/lib/geo.js';
 
 const OFF = -210;
 const at = (localHour) => new Date(Date.UTC(2026, 11, 19, localHour, 30) - OFF * 60_000); // local hh:30
@@ -79,5 +80,59 @@ describe('disruptions', () => {
     expect(ev.current).toMatchObject({ blocked: false, durationS: 420 + 8 * 60 });
     expect(typeof ev.reroute).toBe('boolean');
     expect(ev.recommendation).toMatch(ev.reroute ? /saves/ : /Keep the current route/);
+  });
+
+  // Found in UI testing (real roads): after rerouting around one closure, the bypass of a second closure could lead
+  // back through the first one, or find no bypass at all (the point beside the closure snapped onto the closed road).
+  // A small fake road network that behaves like that: one main road west -> east; a side road around a point leaves
+  // the main road 0.5 km before it and rejoins 1 km after it; a point closer than `snapM` to the main road is on it.
+  const LAT = 47.56, KM_LNG = 1 / (111.32 * Math.cos((LAT * Math.PI) / 180)), x = (km) => -52.76 + km * KM_LNG;
+  const roads = ({ snapM = 300 } = {}) => ({
+    name: 'test',
+    async computeRoute({ origin, destination, waypoints = [] }) {
+      const pts = [origin];
+      for (const w of waypoints) {
+        if (Math.abs(w.lat - LAT) * 111_320 < snapM) { pts.push({ lat: LAT, lng: w.lng }); continue; }
+        pts.push({ lat: LAT, lng: w.lng - 0.5 * KM_LNG }, w, { lat: LAT, lng: w.lng + 1 * KM_LNG });
+      }
+      pts.push(destination);
+      const path = pts.map((p) => ({ lat: p.lat, lng: p.lng }));
+      let m = 0; for (let i = 1; i < path.length; i++) m += Math.hypot((path[i].lat - path[i - 1].lat) * 111_320, (path[i].lng - path[i - 1].lng) / KM_LNG * 1000);
+      return { distanceM: Math.round(m), durationS: Math.round(m / 11), polyline: encodePolyline(path), source: 'simulated', legs: [] };
+    },
+  });
+  const START = { lat: LAT, lng: x(0) }, END = { label: 'End', lat: LAT, lng: x(6) };
+  const mainRoad = encodePolyline([START, END]);
+  const clearOf = (route, e) => progressOnRoute(e.location, decodePolyline(route.polyline)).distanceToRouteM > e.radiusM;
+
+  test('a second closure: the bypass avoids BOTH closures, not only the newest', async () => {
+    const first = addEvent('u1', { type: 'road_closure', location: { lat: LAT, lng: x(3.3) }, source: 'simulated' });  // rerouted around earlier
+    const second = addEvent('u1', { type: 'road_closure', location: { lat: LAT, lng: x(2) }, source: 'simulated' });
+    const args = { event: second, position: START, destination: END, waypoints: [], polyline: mainRoad, routeDurationS: 550, remainingDriveS: 550, maps: roads() };
+    // Before the fix (only the newest closure checked): the side road rejoins the main road right before the first closure.
+    const old = await evaluateDisruption({ ...args, obstacles: [] });
+    expect(clearOf(old.alternative.route, second)).toBe(true);
+    expect(clearOf(old.alternative.route, first)).toBe(false);
+    // Now: every active closure is avoided.
+    const ev = await evaluateDisruption({ ...args, obstacles: blockingEvents('u1') });
+    expect(ev.reroute).toBe(true);
+    expect(clearOf(ev.alternative.route, second)).toBe(true);
+    expect(clearOf(ev.alternative.route, first)).toBe(true);
+  });
+
+  test('a bypass point that snaps back onto the closed road: tries farther out instead of giving up', async () => {
+    const e = addEvent('u1', { type: 'road_closure', location: { lat: LAT, lng: x(2) }, source: 'simulated' });
+    const ev = await evaluateDisruption({ event: e, position: START, destination: END, waypoints: [], polyline: mainRoad, routeDurationS: 550, remainingDriveS: 550, maps: roads({ snapM: 1000 }), obstacles: blockingEvents('u1') });
+    expect(ev.reroute).toBe(true);
+    expect(clearOf(ev.alternative.route, e)).toBe(true);
+  });
+
+  test('off-route recalculation goes around an active closure instead of straight through it', async () => {
+    const e = addEvent('u1', { type: 'road_closure', location: { lat: LAT, lng: x(2) }, source: 'simulated' });
+    const direct = await roads().computeRoute({ origin: START, destination: END });
+    expect(clearOf(direct, e)).toBe(false);                       // the plain route would drive through it
+    const best = await routeAvoiding({ maps: roads(), origin: START, destination: END, obstacles: blockingEvents('u1') });
+    expect(clearOf(best.route, e)).toBe(true);
+    expect(best.vias).toBe(1);
   });
 });

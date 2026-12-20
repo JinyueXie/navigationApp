@@ -130,11 +130,13 @@ export function NavigationPanel({ active, onView, onExit, onFinish = onExit }) {
     s.current.rerouting = true;
     log(msg);
     try {
-      const r = await api('/routes', { method: 'POST', body: { origin: { label: 'Current position', lat: position.lat, lng: position.lng }, destination: strip(destination), waypoints: still.map(strip), utcOffsetMin: offset } });
+      // The server routes around every active closure, so a recalculation never leads back through one.
+      const r = await api('/navigation/reroute', { method: 'POST', body: { position: { lat: position.lat, lng: position.lng }, destination: strip(destination), waypoints: still.map(strip), utcOffsetMin: offset } });
       setLiveRoute(r.route);
       s.current.detour = 0;
-      onView({ remainingIds: s.current.remaining.map((w) => w.placeId).filter(Boolean), polyline: r.route.polyline, me: position });
-      log(`New route: ${fmtDuration(r.route.durationS)}, ${fmtDistance(r.route.distanceM)} (${r.route.source === 'simulated' ? 'simulated data' : 'provider'})`);
+      onView({ remainingIds: s.current.remaining.map((w) => w.placeId).filter(Boolean), polyline: r.route.polyline, me: position, hazards: s.current.hazards ?? [] });
+      log(`New route: ${fmtDuration(r.route.durationS)}, ${fmtDistance(r.route.distanceM)} (${r.route.source === 'simulated' ? 'simulated data' : 'provider'})${r.avoidedClosures ? ` · goes around ${r.avoidedClosures} closure${r.avoidedClosures > 1 ? 's' : ''}` : ''}`);
+      if (r.blocked) log('Warning: no route found that avoids every closure. Take care, or remove a simulated closure.');
     } catch (e) {
       log(`Could not recalculate: ${e.message}. Keeping the previous route.`);
     } finally { s.current.rerouting = false; }

@@ -7,7 +7,7 @@
 //   - user      (unverified) things the user reported (e.g. a road-closure notice from a photo), per user
 // Simulated and user events are kept in memory AND in PostgreSQL (disruption_events), so a restart keeps them.
 import crypto from 'node:crypto';
-import { decodePolyline, encodePolyline } from '../lib/geo.js';
+import { decodePolyline, encodePolyline, haversine } from '../lib/geo.js';
 import { progressOnRoute } from './navigation.js';
 
 const EVENT_TTL_MS = 60 * 60_000;
@@ -102,38 +102,80 @@ export function eventsAhead(userId, { position, polyline, remainingDriveS = 0, p
 const MAX_AREA_FACTOR = 0.4;
 
 /** Two candidate via-points beside the event, perpendicular to the route direction there. */
-function bypassPoints(line, event) {
+function bypassPoints(line, event, scale = 1, sides = [1, -1]) {
   const R = 6371000, toRad = (d) => (d * Math.PI) / 180, toDeg = (r) => (r * 180) / Math.PI;
   const at = progressOnRoute(event.location, line).alongM;
   const a = pointAlong(line, Math.max(0, at - 50)), b = pointAlong(line, at + 50);
   const dx = toRad(b.lng - a.lng) * Math.cos(toRad(event.location.lat)), dy = toRad(b.lat - a.lat);
   const len = Math.hypot(dx, dy) || 1;
-  const off = Math.max(700, event.radiusM * 4) / R; // radians
+  const off = (Math.max(700, event.radiusM * 4) * scale) / R; // radians
   const nx = -dy / len, ny = dx / len; // unit normal
-  return [1, -1].map((s) => ({
-    label: 'Bypass point', lat: event.location.lat + toDeg(s * ny * off), lng: event.location.lng + toDeg((s * nx * off) / Math.cos(toRad(event.location.lat))),
+  return sides.map((s) => ({
+    label: 'Bypass point', side: s, scale, lat: event.location.lat + toDeg(s * ny * off), lng: event.location.lng + toDeg((s * nx * off) / Math.cos(toRad(event.location.lat))),
   }));
+}
+
+/** Point events that close the road: the user's own (simulated / reported) and real road closures. A route must avoid all of them. */
+export function blockingEvents(userId, roadEvents = []) {
+  return [...listEvents(userId), ...roadEvents].filter((e) => e.blocking && !e.area && e.location);
+}
+const crosses = (line, e) => progressOnRoute(e.location, line).distanceToRouteM <= e.radiusM;
+
+/**
+ * The fastest route that avoids EVERY obstacle (not only the newest closure): each candidate is checked against all
+ * of them, and when the provider's route still crosses one, a bypass point beside that one is added (each side) and
+ * the route is asked for again. Obstacles where the user already is are ignored (no route can avoid them).
+ * Bounded provider calls (cost). Bypass points are inserted in driving order among the user's stops.
+ * @returns {{ route, durationS, vias:number }|null}
+ */
+export async function routeAvoiding({ maps, origin, destination, waypoints = [], obstacles = [], seeds = [waypoints], maxCalls = 8, routeOpts = {} }) {
+  const avoid = obstacles.filter((e) => haversine(e.location, origin) > e.radiusM + 30);
+  const queue = [...seeds];
+  let best = null, calls = 0;
+  while (queue.length && calls < maxCalls) {
+    const list = queue.shift();
+    let r;
+    try { calls++; r = await maps.computeRoute({ origin: { ...origin, label: 'Current position' }, destination, waypoints: list, ...routeOpts }); } catch { continue; }
+    if (!Number.isFinite(r?.durationS) || !r.polyline) continue;
+    const line = decodePolyline(r.polyline);
+    const hit = avoid.find((e) => crosses(line, e));
+    if (!hit) {
+      if (!best || r.durationS < best.durationS) best = { route: r, durationS: r.durationS, vias: list.filter((x) => x.bypassOf).length };
+      continue;
+    }
+    // Still crosses a closure it already tried to go around (the point snapped back onto the closed road): the same
+    // side, twice as far out. Up to 4x.
+    const tried = list.findIndex((x) => x.bypassOf === hit.id);
+    if (tried >= 0) {
+      const v = list[tried];
+      if (v.scale < 4) { const next = [...list]; next[tried] = { ...bypassPoints(line, hit, v.scale * 2, [v.side])[0], bypassOf: hit.id }; queue.push(next); }
+      continue;
+    }
+    // Crosses another closure: go around that one too (bounded, so a detour cannot grow without limit).
+    if (list.filter((x) => x.bypassOf).length >= 3) continue;
+    const at = progressOnRoute(hit.location, line).alongM;
+    const pos = list.findIndex((x) => progressOnRoute(x, line).alongM > at);
+    for (const via of bypassPoints(line, hit)) {
+      const next = [...list]; next.splice(pos < 0 ? list.length : pos, 0, { ...via, bypassOf: hit.id });
+      queue.push(next);
+    }
+  }
+  return best;
 }
 
 /**
  * Evaluate a disruption: impact on the current route vs. the best bypass, using the routing provider.
  * @returns {{ event, current:{blocked, durationS}, alternative:{route, durationS, avoids}|null, impactMin, recommendation, evidence }}
  */
-export async function evaluateDisruption({ event, position, destination, waypoints, polyline, routeDurationS, remainingDriveS, maps }) {
+export async function evaluateDisruption({ event, position, destination, waypoints, polyline, routeDurationS, remainingDriveS, maps, obstacles = [] }) {
   if (event.area) return evaluateArea(event, remainingDriveS);
   const line = decodePolyline(polyline);
   const currentS = event.blocking ? Infinity : remainingDriveS + event.delayS;
 
-  let best = null;
-  for (const via of bypassPoints(line, event)) {
-    try {
-      const r = await maps.computeRoute({ origin: { ...position, label: 'Current position' }, destination, waypoints: [via, ...waypoints] });
-      if (!Number.isFinite(r?.durationS)) continue;
-      const altLine = decodePolyline(r.polyline);
-      const clear = progressOnRoute(event.location, altLine).distanceToRouteM > event.radiusM;
-      if (clear && (!best || r.durationS < best.durationS)) best = { route: r, durationS: r.durationS, avoids: true };
-    } catch { /* try the other side */ }
-  }
+  // The bypass must avoid this event AND every other closure still active (e.g. one rerouted around earlier).
+  const others = obstacles.filter((e) => e.id !== event.id);
+  const best = await routeAvoiding({ maps, origin: position, destination, waypoints, obstacles: [event, ...others],
+    seeds: bypassPoints(line, event).map((via) => [{ ...via, bypassOf: event.id }, ...waypoints]) });
 
   const evidence = evidenceOf(event);
 
