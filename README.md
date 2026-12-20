@@ -12,13 +12,13 @@ Type *"Take me to the mall and stop for gas"*. The agent asks **which** mall (ve
 | Location permission, denial fallback to typed address | — (baseline) | `client/src/hooks/useGeolocation.js` |
 | Verified place search; ambiguity → user chooses | **Ambiguous request** | `tools.js` `geocode_place`, `ask_clarification` |
 | Multi-stop route, distance, ETA, map | — (baseline) | `routes/index.js`, `MapView.jsx` |
-| **A. AI trip-planning agent**: strict schemas, tool allow-list, zod validation, bounded retries, failed-tool recovery, confirm-before-save; **changes while navigating** (the active trip + current/simulated position go to the planner; on Confirm the live route is replaced and saved as trip revision v2, idempotent, version-checked) | **Ambiguous request**, **Mid-trip change** | `server/src/ai/`, `routes/agent.js`, `tripService.reviseTrip` |
+| **A. AI trip-planning agent**: strict schemas, tool allow-list, zod validation, bounded retries, failed-tool recovery, confirm-before-save; **changes while navigating** (the active trip + current/simulated position go to the planner; on Confirm the live route is replaced and saved as trip revision v2, idempotent, version-checked); **the same changes while planning** ("add a pharmacy after the gas station" changes the manual or AI plan on screen, keeping its start; Confirm replaces it) | **Ambiguous request**, **Mid-trip change** | `server/src/ai/`, `routes/agent.js`, `tripService.reviseTrip` |
 | **B. Constraints & optimization**: must/prefer, deadline, max detour, opening hours, fuel type, accessible parking, stop-order optimization, objectives, "Why this route" checklist; **fuel budget** (the server computes km × L/100 km × ¢/L from a **real Statistics Canada price** stored in PostgreSQL, shown with source and date; "unknown" + fill-in fields when data is missing; the AI only passes the user's budget); **scenic route** (a real different route via an OpenStreetMap viewpoint / coast / park, scored by share of the drive near scenery, or "No scenic alternative") | **Constraint conflict** | `constraints.js`, `tools.js` `optimize_stops`, `services/fuelPrices.js`, `services/scenic.js`, `CostBox.jsx` |
 | **Place resolution**: provider results standardized, de-duplicated by id, duplicate listings merged, shops grouped inside a mall, entrances/campuses kept as separate targets; server decides *continue* vs *ask the user* | **Ambiguous request** | `lib/placeResolution.js`, `PlaceSearch.jsx` |
 | **J. Security**: untrusted-data tagging, no dangerous tools, output validation, least-privilege DB, **rate limits and daily quotas by cost tier** (AI, voice, vision, maps) | **Untrusted place content** | `tools.js`, `middleware/rateLimits.js`, `docs/SECURITY.md` |
 | **Accounts & auth**: email + password (scrypt), email confirmation, 15-min access + rotating refresh tokens (HttpOnly cookie) with stolen-token detection, multi-device sign-out, password reset, lockout + anti-enumeration, optional TOTP two-step + recovery codes, admin disable/sign-out, security audit log | — (security) | `services/authService.js`, `routes/auth.js`, `routes/admin.js`, `Login.jsx`, `Security.jsx`, `Admin.jsx` |
 | AI timeout / error / provider outage → manual fallback, input kept | **Provider/model outage** | `orchestrator.js`, `AgentPanel.jsx` |
-| **I. Evaluation suite**: 35 cases (incl. adversarial, unseen, a mid-trip change, budget, scenic and usual destinations), scripted + real-model runs (both 35/35), metrics, CI regression; 6 Playwright browser journeys | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
+| **I. Evaluation suite**: 35 cases (incl. adversarial, unseen, a mid-trip change, budget, scenic and usual destinations), scripted + real-model runs (both 35/35), metrics, CI regression; 9 Playwright browser journeys | — | `server/eval/`, `docs/EVAL_RESULTS.md` |
 | Live navigation: GPS or simulated drive, off-route detection (with jitter guard), reroute, ETA refresh, arrival | — (baseline) | `navigation.js`, `NavigationPanel.jsx` |
 | **D. Memory & personalization**: explicit preferences (inspect, edit, delete one / all) applied to AI and manual routes with an applied / not-applied note; **usual destinations** ("Home", "Work": verified places you save; "take me home", "my workplace", "grandma's" find them, no guessing when none is saved); only the saved places a request mentions reach the AI; session context separate; nothing inferred | **Personalization control** | `Preferences.jsx`, `services/savedPlaces.js`, `routes/agent.js` |
 | **F. Disruptions**: **real** weather for St. John's from Open-Meteo (conditions) and Environment Canada (official alerts), keyless, tagged `provider` / verified; **real road closures / roadwork from 511 NL** (keyless Open511 OGC API, or the keyed API if a key is set; tagged `provider` / verified, cached in PostgreSQL), **simulated** road closures / congestion and **user-reported** events tagged unverified (all stored in PostgreSQL, so they survive a restart); events ahead detected during navigation, impact vs bypass (or extra-time advice for area-wide weather), recommendation with labelled evidence, user decides; offline → "weather unavailable", navigation keeps working | **Disruption and uncertainty** | `services/weather.js`, `adapters/weather/`, `disruptions.js`, `NavigationPanel.jsx` |
@@ -68,7 +68,7 @@ Without an OpenAI key the app runs in manual mode, which is also the AI fallback
 ## Tests and evaluation
 ```bash
 cd server
-npm test               # 168 tests: unit (planning, geo, navigation, place resolution, auth crypto), orchestrator scenarios, API + auth + real PostgreSQL, eval gate
+npm test               # 241 tests: unit (planning, geo, navigation, place resolution, auth crypto), orchestrator scenarios, API + auth + real PostgreSQL, eval gate
 npm run eval           # 35 evaluation cases, scripted model (free, deterministic) -> docs/EVAL_RESULTS.md
 npm run eval:openai    # same cases with the real model (a few cents) -> adds a column to docs/EVAL_RESULTS.md
 npm run ai:smoke       # one real-model run with the full trace (simulated maps)
@@ -80,7 +80,7 @@ Browser end-to-end tests (Playwright; simulated maps + a keyless scripted model,
 ```bash
 cd client
 npx playwright install chromium   # once
-npm run test:e2e                  # 6 key journeys; starts its own API (:4100) and web app (:5174); busy ports: set E2E_API_PORT / E2E_WEB_PORT
+npm run test:e2e                  # 9 key journeys; starts its own API (:4100) and web app (:5174); busy ports: set E2E_API_PORT / E2E_WEB_PORT
 ```
 Integration tests need the database and `DATABASE_URL`. GitHub Actions runs everything on every push: unit + integration tests, then the E2E job (Playwright report uploaded on failure).
 
@@ -143,6 +143,8 @@ docs/                 architecture, AI design, security, evaluation, database, A
     - a stop-ordering bug
     - a change made while driving that did not update navigation
     - saved places found only by their exact name
+    - "New trip" that did not clear the manual planner or end navigation, no clear end on arrival, and simulated closures that could not be removed
+    - the constraint-conflict request without a destination ("visit gas, pharmacy and coffee, and arrive in 20 minutes") failing as "malformed data" with real Google routes, and voice that did not explain the conflict, missed "OK, let's confirm" / "let's go", and heard its own replies
 
     Each one was fixed and given a regression test (see `docs/AI_DESIGN.md` §7).
   - I ran the test suites, the evaluation suite and the real-model evaluation (35/35, cost about $0.24 a run).
