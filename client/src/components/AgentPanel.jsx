@@ -109,7 +109,7 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
         const key = crypto.randomUUID(); // one key per proposal: double-tap safe
         setConfirmKey(key); confirmKeyRef.current = key;
         // A change to the trip being driven is not previewed over the live route; it applies on Confirm.
-        if (!r.revisesTripId) onPreview(previewOf(r));
+        if (!r.revisesActiveRoute && !r.revisesTripId) onPreview(previewOf(r));
         setText('');
       } else if (r.status === 'clarify') {
         setText('');
@@ -125,11 +125,11 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
     setBusy(true); setError(null);
     try {
       const r = resultRef.current;
-      const { trip, revised } = await api('/agent/confirm', { method: 'POST', body: { conversationId: convIdRef.current }, headers: { 'Idempotency-Key': confirmKeyRef.current } });
+      const { trip, revised, newTrip } = await api('/agent/confirm', { method: 'POST', body: { conversationId: convIdRef.current }, headers: { 'Idempotency-Key': confirmKeyRef.current } });
       setSaved(trip);
       if (revised) {
         const p = previewOf(r);
-        onRouteChanged({ trip, stops: p.stops, route: trip.route ?? r.route, arriveBy: p.arriveBy });
+        onRouteChanged({ trip, stops: p.stops, route: trip.route ?? r.route, arriveBy: p.arriveBy, newTrip });
         if (byVoice === true) say('Route updated.');
       } else {
         onSaved(trip);
@@ -269,10 +269,10 @@ export function AgentPanel({ location, onPreview, onUseManually, onStartNavigati
             </details>
           )}
           <p className="hint">Route data: <SourceBadge source={result.route.source} />{!result.route.trafficAware && ' · no live traffic'}</p>
-          {result.revisesTripId && !saved && <p className="hint">This changes the trip you are driving. Confirm to switch to the new route (saved as a new version of the trip).</p>}
-          {saved ? <p className="ok">{result.revisesTripId ? `Route updated — saved as version ${saved.version} of this trip.` : 'Saved to history.'}</p> : (
+          {(result.revisesTripId || result.revisesActiveRoute) && !saved && <p className="hint">This changes the trip you are driving. Confirm to switch to the new route from where you are now ({result.revisesTripId ? 'saved as a new version of the trip' : 'and save it to history'}).</p>}
+          {saved ? <p className="ok">{result.revisesTripId ? `Route updated — saved as version ${saved.version} of this trip.` : result.revisesActiveRoute ? 'Route updated — you are now following the new route. Saved to history.' : 'Saved to history.'}</p> : (
             <div className="row">
-              <button className={`primary ${driving ? 'big' : ''}`} disabled={busy} onClick={confirm}>{result.revisesTripId ? 'Confirm change' : 'Confirm & save'}</button>
+              <button className={`primary ${driving ? 'big' : ''}`} disabled={busy} onClick={confirm}>{result.revisesTripId || result.revisesActiveRoute ? 'Confirm change' : 'Confirm & save'}</button>
               <button type="button" onClick={() => onUseManually(result.plan)}>Edit manually</button>
             </div>
           )}

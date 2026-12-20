@@ -12,25 +12,55 @@ export const MAX_SAVED_PLACES = 20;
 const words = (s) => String(s ?? '')
   .toLowerCase()
   .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/['\u2019]s\b/g, '')            // possessive: "grandma's" -> "grandma"
   .replace(/['\u2019]/g, '')
   .replace(/[^a-z0-9-]+/g, ' ')
   .trim();
 
-/** "  My Home! " -> "home"; "the Office" -> "office"; "Mom's place" -> "moms place". Unique per user; used for matching. */
+/** "  My Home! " -> "home"; "the Office" -> "office"; "Mom's place" -> "mom place". Unique per user; used for matching. */
 export function labelKey(label) {
   return words(label).replace(/^(my|the|our) /, '').slice(0, 40).trim();
 }
 
-/** Saved places whose label the text mentions as a whole word/phrase ("take me home" -> Home, not "homestead"). */
+// Everyday words for the same usual destination: "my workplace" finds a place saved as "Work", "my house" finds "Home".
+// An exact label always wins over a synonym (a user with both "Work" and "Office" gets the one they said).
+const SYNONYMS = [
+  ['home', 'house', 'my place', 'apartment', 'flat', 'condo'],
+  ['work', 'workplace', 'office', 'job', 'my job', 'the office'],
+  ['school', 'campus', 'university', 'college'],
+  ['gym', 'fitness centre', 'fitness center'],
+];
+const variants = (key) => {
+  const group = SYNONYMS.find((g) => g.includes(key));
+  return group ? [key, ...group.filter((w) => w !== key)] : [key];
+};
+const has = (text, phrase) => ` ${text} `.includes(` ${phrase} `);
+const keyOf = (s) => labelKey(s.label ?? s.labelKey); // recomputed from the label, so older rows match the same way
+
+/** Saved places the text mentions, by label or an everyday synonym ("take me home", "drive to my workplace"). */
 export function mentionedIn(text, saved) {
-  const t = ` ${words(text)} `;
-  return saved.filter((s) => s.labelKey && t.includes(` ${s.labelKey} `));
+  const t = words(text);
+  const exact = saved.filter((s) => keyOf(s) && has(t, keyOf(s)));
+  const taken = new Set(exact.map(keyOf).flatMap(variants));
+  const bySynonym = saved.filter((s) => !exact.includes(s) && keyOf(s) && !taken.has(keyOf(s)) && variants(keyOf(s)).slice(1).some((v) => has(t, v)));
+  return [...exact, ...bySynonym];
 }
 
-/** The saved place a geocode query refers to, if the whole query is a saved label ("home", "my work"). */
+// Words that can surround a label in a place query without making it a different place ("Gym, St. John's").
+const FILLER = new Set(['my', 'the', 'our', 'to', 'at', 'place', 'st', 'saint', 'john', 'johns', 'nl', 'newfoundland', 'canada', 'address', 'location', 'please']);
+
+/** The saved place a geocode query refers to ("home", "my workplace", "Gym, St. John's"), or null. */
 export function savedForQuery(q, saved) {
   const k = labelKey(q);
-  return saved.find((s) => s.labelKey === k) ?? null;
+  const exact = saved.find((s) => keyOf(s) === k);
+  if (exact) return exact;
+  const hits = mentionedIn(q, saved);
+  if (hits.length !== 1) return null;
+  // Only when the rest of the query is filler: "coffee near work" is a coffee shop, not Work.
+  const hit = hits[0];
+  const said = variants(keyOf(hit)).find((v) => has(words(q), v));
+  const rest = ` ${words(q)} `.replace(` ${said} `, ' ').trim().split(/\s+/).filter(Boolean);
+  return rest.every((w) => FILLER.has(w)) ? hit : null;
 }
 
 const rowToPlace = (r) => ({

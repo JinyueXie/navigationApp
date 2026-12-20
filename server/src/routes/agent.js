@@ -40,6 +40,29 @@ async function loadActiveTrip(user, { tripId, remainingPlaceIds }) {
   return { tripId: t.id, version: t.version, title: t.title, arriveBy: t.arrive_by ? new Date(t.arrive_by).toISOString() : null, destination: place(dest), waypoints: wps };
 }
 
+/**
+ * A route the user is driving but never saved (manual plan or an AI plan started without "Confirm & save").
+ * The client sends its remaining stops; each place is looked up again with the maps provider, so nothing the
+ * client typed becomes a "verified" place. A stop that cannot be re-verified is kept, labelled as user-entered.
+ */
+async function loadUnsavedRoute(maps, { destination, waypoints, arriveBy }, near) {
+  const verify = async (s, i) => {
+    if (s.placeId && s.placeId !== 'current_location') {
+      const found = (await maps.geocode(s.name, near).catch(() => [])).find((p) => p.placeId === s.placeId);
+      if (found) return { ...found, dwellMin: s.dwellMin ?? 0, category: s.category ?? null };
+    }
+    return { placeId: `route-stop-${i}`, name: s.name, address: null, lat: s.lat, lng: s.lng, source: 'user', types: s.category ? [s.category] : [], category: s.category ?? null, dwellMin: s.dwellMin ?? 0 };
+  };
+  const wps = await Promise.all(waypoints.map((w, i) => verify(w, i)));
+  return { tripId: null, version: null, title: `To ${destination.name}`, arriveBy: arriveBy ?? null, destination: await verify(destination, 'dest'), waypoints: wps };
+}
+
+const RouteStop = z.object({
+  placeId: z.string().max(300).optional(), name: z.string().trim().min(1).max(200),
+  lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180),
+  dwellMin: z.number().int().min(0).max(240).optional(), category: z.string().max(60).optional(),
+});
+
 const defaultScenic = createScenicData();
 
 /** Inputs for the deterministic fuel-cost estimate: the stored price (with source/date) and the user's own consumption. */
@@ -64,17 +87,23 @@ export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicD
     utcOffsetMin: z.number().int().min(-840).max(840).default(0),
     inputMode: z.enum(['text', 'voice']).default('text'),
     // Set while navigating a saved trip: the server loads that trip (it never trusts client coordinates for it).
-    activeTrip: z.object({ tripId: z.string().uuid(), remainingPlaceIds: z.array(z.string().max(300)).max(8).optional() }).optional(),
+    activeTrip: z.union([
+      z.object({ tripId: z.string().uuid(), remainingPlaceIds: z.array(z.string().max(300)).max(8).optional() }),
+      // Not saved yet: the remaining route (re-verified by the server, see loadUnsavedRoute).
+      z.object({ route: z.object({ destination: RouteStop, waypoints: z.array(RouteStop).max(8), arriveBy: z.string().datetime().nullable().optional() }) }),
+    ]).optional(),
   }).refine((b) => b.message.length >= 2 || b.selectedPlaceId, { message: 'Type a request (at least 2 characters)' }) }),
   wrap(async (req, res) => {
     const prefs = await loadPrefs(req.user.id);
     // Usual destinations: only the ones this message mentions are passed on (relevant-only memory).
-    const savedPlaces = mentionedIn(req.body.message, await savedPlacesStore.list(req.user.id));
+    const allSavedPlaces = await savedPlacesStore.list(req.user.id);
+    const savedPlaces = mentionedIn(req.body.message, allSavedPlaces);
     const result = await runAgent({
       model, maps,
       user: req.user,
       prefs,
       savedPlaces,
+      allSavedPlaces,
       cost: await costInputs(fuel, req.user.id, prefs, req.body.location ?? null),
       scenic: await scenicData().catch(() => null),
       message: req.body.message,
@@ -83,7 +112,9 @@ export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicD
       location: req.body.location,
       utcOffsetMin: req.body.utcOffsetMin,
       inputMode: req.body.inputMode,
-      activeTrip: req.body.activeTrip ? await loadActiveTrip(req.user, req.body.activeTrip) : undefined,
+      activeTrip: !req.body.activeTrip ? undefined
+        : req.body.activeTrip.tripId ? await loadActiveTrip(req.user, req.body.activeTrip)
+          : await loadUnsavedRoute(maps, req.body.activeTrip.route, req.body.location ?? null),
       timeoutMs: config.AI_TIMEOUT_MS,
       log: dbLogger({ userId: req.user.id, traceId: req.id }),
     });
@@ -95,7 +126,8 @@ export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicD
     if (!convo) throw notFound('This plan has expired. Please ask again.');
     if (!convo.pending) throw badRequest('There is no proposed plan to confirm.');
     const p = convo.pending;
-    const ref = (x, extra = {}) => ({ placeId: x.placeId === 'current_location' ? undefined : x.placeId, label: x.name, address: x.address ?? null, lat: x.lat, lng: x.lng, ...extra });
+    // Synthetic ids (current position, a stop of an unsaved route that could not be re-verified) are saved without a placeId: source 'user'.
+    const ref = (x, extra = {}) => ({ placeId: x.placeId === 'current_location' || x.source === 'user' ? undefined : x.placeId, label: x.name, address: x.address ?? null, lat: x.lat, lng: x.lng, ...extra });
     const body = {
       origin: ref(p.origin),
       destination: ref(p.destination),
@@ -107,15 +139,17 @@ export function agentRouter({ model = defaultModel, fuel = fuelPrices(), scenicD
       avoidTolls: (await loadPrefs(req.user.id)).avoid_tolls === true,
       utcOffsetMin: 0,
     };
-    // A change made while navigating becomes a new revision of that trip; otherwise a new trip is saved.
-    const trip = p.activeTrip
+    // A change made while navigating becomes a new revision of that trip; otherwise a new trip is saved
+    // (also for a change to a route that was being driven without having been saved).
+    const trip = p.activeTrip?.tripId
       ? await reviseTrip(req.user, p.activeTrip.tripId, p.activeTrip.version, body, { author: 'agent', reason: `Changed during navigation: ${String(p.originalRequest ?? '').slice(0, 200)}` })
       : await createTrip(req.user, body, { author: 'agent', reason: 'AI plan confirmed by user' });
     if (convo.lastRunId) await query('UPDATE agent_runs SET trip_id=$1 WHERE id=$2 AND user_id=$3', [trip.id, convo.lastRunId, req.user.id]).catch(() => {});
     convo.pending = null;
-    if (p.activeTrip && convo.activeTrip?.tripId === trip.id) convo.activeTrip.version = trip.version;
+    if (p.activeTrip?.tripId && convo.activeTrip?.tripId === trip.id) convo.activeTrip.version = trip.version;
     await saveConversation(convo);
-    res.status(p.activeTrip ? 200 : 201).json({ trip, revised: Boolean(p.activeTrip), version: trip.version });
+    // revised: the client switches the live navigation to this route.
+    res.status(p.activeTrip?.tripId ? 200 : 201).json({ trip, revised: Boolean(p.activeTrip), version: trip.version, newTrip: !p.activeTrip?.tripId });
   }));
 
   return r;

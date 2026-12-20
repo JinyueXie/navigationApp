@@ -78,7 +78,11 @@ export function TripPlanner({ geo, simulated }) {
     setNavigating((n) => (n ? { ...n, stops, route, arriveBy: arriveBy ?? n.arriveBy, tripId: trip.id, version: trip.version, revision: (n.revision ?? 0) + 1 } : n));
     setAiPreview(null);
   }
-  const activeTrip = navigating?.tripId ? { tripId: navigating.tripId, ...(navView?.remainingIds ? { remainingPlaceIds: navView.remainingIds } : {}) } : null;
+  // While navigating, a request to the AI changes the route being driven: a saved trip by id (the server loads it),
+  // or, if it was never saved, its remaining stops (the server re-verifies each place).
+  const activeTrip = !navigating ? null
+    : navigating.tripId ? { tripId: navigating.tripId, ...(navView?.remainingIds ? { remainingPlaceIds: navView.remainingIds } : {}) }
+      : { route: unsavedRoute(navigating, navView) };
 
   // "Edit manually": copy the AI plan into the manual form (the user stays in control).
   function loadPlan(p) {
@@ -227,4 +231,13 @@ function SavedPlaceChips({ onPick }) {
       ))}
     </div>
   );
+}
+
+/** The remaining part of an unsaved route being driven, for a mid-trip change (no position history, just the stops). */
+function unsavedRoute(nav, view) {
+  const stop = (x) => ({ ...(x.placeId ? { placeId: x.placeId } : {}), name: String(x.label ?? x.name ?? 'Stop').slice(0, 200), lat: x.lat, lng: x.lng,
+    ...(x.dwellMin != null ? { dwellMin: Math.round(Number(x.dwellMin)) || 0 } : {}), ...(x.category ? { category: x.category } : {}) });
+  const wps = nav.stops.filter((x) => x.kind === 'waypoint' && Number.isFinite(x.lat));
+  const left = view?.remainingIds ? wps.filter((w) => !w.placeId || view.remainingIds.includes(w.placeId)) : wps;
+  return { destination: stop(nav.stops.find((x) => x.kind === 'destination')), waypoints: left.slice(0, 8).map(stop), arriveBy: nav.arriveBy ?? null };
 }

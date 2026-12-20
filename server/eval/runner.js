@@ -51,6 +51,7 @@ export async function runCase(c, makeModel, { price = { in: 0, out: 0 } } = {}) 
         activeTrip: c.activeTrip,
         cost: c.cost,
         savedPlaces: c.savedPlaces ? mentionedIn(turn.message ?? '', c.savedPlaces) : [],
+        allSavedPlaces: c.savedPlaces ?? [],
         scenic: c.scenic === 'osm' ? scenicIndex() : undefined,
         utcOffsetMin: EVAL_OFFSET,
         now: () => EVAL_NOW,

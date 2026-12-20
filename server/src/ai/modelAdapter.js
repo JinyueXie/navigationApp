@@ -115,6 +115,14 @@ export function createE2EModel() {
       if (!g.selectedPlaceId) return { tool: 'ask_clarification', args: { question: 'I don\'t know where home is. What is the address?', optionPlaceIds: [] } };
       return { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: g.selectedPlaceId, stops: [], arriveByLocalTime: null, maxDetourMin: null, budgetCad: null, objective: 'fastest', summary: 'Heading home.' } };
     }
+    // Mid-trip change to a route with no stops yet (e.g. an unsaved manual route): a pharmacy on the way.
+    if (/add a pharmacy on the way/i.test(user) && /ACTIVE NAVIGATION/.test(String(messages[0]?.content))) {
+      const dest = String(messages[0].content).match(/Destination: .*?\(placeId ([^)\s]+)\)/)?.[1];
+      if (tools.length === 0) return { tool: 'search_nearby_places', args: { nearPlaceId: dest, searches: [{ category: 'pharmacy', requireAccessibleParking: false }] } };
+      const pharmacy = JSON.parse(tools.at(-1).content).results?.[0]?.places?.[0]?.placeId;
+      return { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: dest, arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest',
+        stops: [{ placeId: pharmacy, dwellMin: null, priority: 'must' }], summary: 'Added a pharmacy on the way.' } };
+    }
     const picked = user.match(/^I choose .+ \(placeId ([^)\s]+)\)/);
     if (picked) {
       const dest = picked[1];

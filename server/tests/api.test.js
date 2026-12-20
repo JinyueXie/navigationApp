@@ -226,6 +226,55 @@ describe('changing the active trip during navigation (trip revisions)', () => {
       { origin: here, destination: avalon, waypoints: [], objective: 'fastest' })).rejects.toMatchObject({ status: 409 });
   });
 
+  test('a change while driving a route that was never saved: plans from the current position, re-verifies the stops, Confirm switches and saves it', async () => {
+    const express = (await import('express')).default;
+    const { agentRouter } = await import('../src/routes/agent.js');
+    const { requireAuth } = await import('../src/middleware/auth.js');
+    const { errorHandler } = await import('../src/middleware/errors.js');
+    const { createScriptedAdapter } = await import('../src/ai/modelAdapter.js');
+    const seen = [];
+    const model = createScriptedAdapter([
+      (messages) => { seen.push(messages[0].content); return { tool: 'search_nearby_places', args: { nearPlaceId: 'mock-gas-kenmount', searches: [{ category: 'pharmacy', requireAccessibleParking: false }] } }; },
+      { tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'mock-avalon-mall', stops: [{ placeId: 'mock-gas-kenmount', dwellMin: 5, priority: 'must' }, { placeId: 'mock-pharmacy', dwellMin: null, priority: 'must' }], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Added a pharmacy after the gas station.' } },
+    ]);
+    const ai = express().use(express.json()).use(requireAuth).use('/agent', agentRouter({ model })).use(errorHandler);
+    const here = { lat: 47.5700, lng: -52.7400 };
+    const route = {
+      destination: { placeId: 'mock-avalon-mall', name: 'Avalon Mall', lat: 1, lng: 1 },               // client coordinates are ignored
+      waypoints: [{ placeId: 'mock-gas-kenmount', name: 'Kenmount Fuel (simulated)', lat: 47.55, lng: -52.75, dwellMin: 5, category: 'gas_station' }],
+      arriveBy: null,
+    };
+    const plan = await request(ai).post('/agent/plan').set(auth()).send({ message: 'Add a pharmacy after the gas station', location: here, utcOffsetMin: -210, activeTrip: { route } });
+    expect(plan.status).toBe(200);
+    expect(plan.body).toMatchObject({ status: 'proposed', revisesTripId: null, revisesActiveRoute: true });
+    expect(seen[0]).toContain('ACTIVE NAVIGATION');
+    expect(seen[0]).not.toContain('already saved');
+    expect(plan.body.plan.origin).toMatchObject({ placeId: 'current_location', lat: here.lat, lng: here.lng });
+    expect(plan.body.plan.destination.lat).not.toBe(1);                                              // provider's record
+    expect(plan.body.plan.waypoints.map((w) => w.placeId)).toEqual(['mock-gas-kenmount', 'mock-pharmacy']);
+
+    const c = await request(ai).post('/agent/confirm').set(auth()).set('Idempotency-Key', crypto.randomUUID()).send({ conversationId: plan.body.conversationId });
+    expect(c.status).toBe(201);
+    expect(c.body).toMatchObject({ revised: true, newTrip: true, version: 1 });
+    expect(c.body.trip.stops.map((s) => s.kind)).toEqual(['origin', 'waypoint', 'waypoint', 'destination']);
+  });
+
+  test('an unsaved route with a stop that cannot be re-verified keeps it, labelled as entered by the user', async () => {
+    const express = (await import('express')).default;
+    const { agentRouter } = await import('../src/routes/agent.js');
+    const { requireAuth } = await import('../src/middleware/auth.js');
+    const { errorHandler } = await import('../src/middleware/errors.js');
+    const { createScriptedAdapter } = await import('../src/ai/modelAdapter.js');
+    const model = createScriptedAdapter([(messages) => ({ tool: 'propose_plan', args: { originPlaceId: 'current_location', destinationPlaceId: 'route-stop-dest', stops: [], arriveByLocalTime: null, maxDetourMin: null, objective: 'fastest', summary: 'Same destination.' } })]);
+    const ai = express().use(express.json()).use(requireAuth).use('/agent', agentRouter({ model })).use(errorHandler);
+    const route = { destination: { placeId: 'made-up-id', name: 'Somewhere I typed', lat: 47.56, lng: -52.71 }, waypoints: [] };
+    const plan = await request(ai).post('/agent/plan').set(auth()).send({ message: 'skip the stops', location: { lat: 47.57, lng: -52.74 }, activeTrip: { route } });
+    expect(plan.body.status).toBe('proposed');
+    expect(plan.body.plan.destination).toMatchObject({ source: 'user' }); expect(JSON.stringify(plan.body.plan.destination)).toContain('Somewhere I typed');
+    const c = await request(ai).post('/agent/confirm').set(auth()).set('Idempotency-Key', crypto.randomUUID()).send({ conversationId: plan.body.conversationId });
+    expect(c.body.trip.stops.at(-1)).toMatchObject({ source: 'user', provider_place_id: null });
+  });
+
   test('the user\'s own start position is stored rounded (~100 m), verified places exactly', async () => {
     const r = await request(app).post('/api/trips').set(auth()).set('Idempotency-Key', crypto.randomUUID()).send({ origin: { label: 'Current location', lat: 47.575123, lng: -52.730987 }, destination: avalon, objective: 'fastest' });
     const [o, d] = [r.body.trip.stops[0], r.body.trip.stops.at(-1)];

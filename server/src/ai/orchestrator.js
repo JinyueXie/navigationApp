@@ -110,11 +110,14 @@ export async function runAgent(p) {
   // Mid-trip change: the trip being driven, from the database (its stops keep their stored provenance).
   convo.activeTrip = p.activeTrip ?? null;
   if (p.activeTrip) [p.activeTrip.destination, ...p.activeTrip.waypoints].forEach((pl) => convo.places.set(pl.placeId, pl));
+  // Usual destinations this message mentions: already verified, so the model can use their placeId directly.
+  (p.savedPlaces ?? []).forEach((s) => convo.places.set(s.place.placeId, { ...s.place, types: [], savedLabel: s.label }));
 
   const ctx = {
     maps: p.maps, prefs: p.prefs, places: convo.places, utcOffsetMin: p.utcOffsetMin ?? 0, now,
     cost: p.cost ?? null, scenic: p.scenic ?? null,
     savedPlaces: p.savedPlaces ?? [], // only the usual destinations this message mentions (relevant-only memory)
+    allSavedPlaces: p.allSavedPlaces ?? p.savedPlaces ?? [], // server-side lookup for geocode_place; never put in the prompt
     citations: [], lookups: 0, // retrieval (capability H): passages used in this turn, for citations in the UI
   };
 
@@ -127,7 +130,7 @@ export async function runAgent(p) {
   }
   convo.messages.push({ role: 'user', content: userText });
 
-  const system = { role: 'system', content: systemPrompt({ prefs: p.prefs, savedLabels: (p.savedPlaces ?? []).map((s) => s.label), hasLocation: convo.places.has('current_location'), localTimeLabel: isoToLocalLabel(now().toISOString(), ctx.utcOffsetMin), voice: p.inputMode === 'voice', activeTrip: convo.activeTrip, utcOffsetMin: ctx.utcOffsetMin }) };
+  const system = { role: 'system', content: systemPrompt({ prefs: p.prefs, savedPlaces: (p.savedPlaces ?? []).map((s) => ({ label: s.label, placeId: s.place.placeId, name: s.place.name })), hasLocation: convo.places.has('current_location'), localTimeLabel: isoToLocalLabel(now().toISOString(), ctx.utcOffsetMin), voice: p.inputMode === 'voice', activeTrip: convo.activeTrip, utcOffsetMin: ctx.utcOffsetMin }) };
   const runId = await log.startRun({ model: p.model.model, promptVersion: PROMPT_VERSION, request: redactText(userText) }).catch(() => null);
   convo.lastRunId = runId;
 
@@ -404,6 +407,7 @@ function proposedResult(plan) {
     rejected: plan.rejected ?? [],
     requiresConfirmation: true,
     revisesTripId: plan.activeTrip?.tripId ?? null,
+    revisesActiveRoute: Boolean(plan.activeTrip), // changes the route being driven (saved trip or not)
     cost: plan.cost ?? null,
     scenic: plan.scenic ?? null,
     usedSavedPlaces: plan.usedSavedPlaces ?? [],

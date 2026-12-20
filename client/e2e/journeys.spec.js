@@ -136,3 +136,24 @@ test('personalization: save "Home" and a preference -> "take me home" uses them 
   await expect(page.getByText('No saved places yet.')).toBeVisible();
   await expect(page.getByRole('checkbox', { name: 'Avoid tolls' })).not.toBeChecked();
 });
+
+test('change an unsaved manual route while navigating -> plans from where you are -> confirm switches the live route', async ({ page, user }) => {
+  const agent = page.locator('section.agent');
+  await page.getByPlaceholder('e.g. Avalon Mall').fill('Avalon Mall');
+  await page.getByPlaceholder('e.g. Avalon Mall').press('Enter');
+  await page.locator('.place-search ul.candidates button').filter({ hasText: /^Avalon Mall/ }).first().click();
+  await page.getByRole('button', { name: 'Calculate route' }).click();
+  await page.getByRole('button', { name: '▶ Start navigation' }).click();   // not saved first
+  const nav = page.locator('section.nav-panel');
+  await expect(nav).toBeVisible();
+
+  await agent.getByRole('textbox').fill('Add a pharmacy on the way');
+  await agent.getByRole('button', { name: /Plan trip|Update plan|Send/ }).click();
+  await expect(agent.getByText('This changes the trip you are driving.')).toBeVisible();
+  await expect(agent.locator('ol.plan-stops')).toContainText(/Current location[\s\S]*Pharmacy[\s\S]*Avalon Mall/);
+  await agent.getByRole('button', { name: 'Confirm change' }).click();
+
+  await expect(agent.getByText('Route updated — you are now following the new route. Saved to history.')).toBeVisible();
+  await expect(nav.locator('ul.nav-log')).toContainText(/Route updated .*Pharmacy.*Avalon Mall/);
+  await expect(nav).toContainText(/Next: .*Pharmacy/);
+});

@@ -266,6 +266,15 @@ export const cases = [
       (r) => (r.usedSavedPlaces?.some((u) => u.label === 'Home') ? null : 'expected the plan to say it used the saved place "Home"')],
   },
   {
+    id: 'C34', category: 'Personalization', title: 'Usual destination by another word: "my workplace" -> Work',
+    savedPlaces: [HOME_SAVED, WORK_SAVED],
+    turns: [{ message: 'Drive me to my workplace' }],
+    expected: 'The saved place "Work" is found from an everyday synonym and passed with its placeId; the plan goes there and says so; Home is not retrieved',
+    script: [propose('mock-avalon-mall', [], null, 'To work.')],
+    checks: [is('proposed'), destIs('mock-avalon-mall'),
+      (r) => (r.usedSavedPlaces?.some((u) => u.label === 'Work') ? null : 'expected the plan to say it used the saved place "Work"')],
+  },
+  {
     id: 'C33', category: 'Personalization', title: 'No saved "work" -> no guessing',
     savedPlaces: [HOME_SAVED],
     turns: [{ message: 'Take me to work' }],

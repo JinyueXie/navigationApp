@@ -70,7 +70,7 @@ function categoryOf(place) {
 export const routeOpts = (prefs = {}) => ({ avoidTolls: prefs.avoid_tolls === true, avoidHighways: prefs.avoid_highways === true });
 
 // "home", "work", "my gym": a personal place only the user's saved places can answer (never geocoded or guessed).
-const PERSONAL = /^(my|our)\s|^(home|work|office|house|apartment|flat|place)$/i;
+const PERSONAL = /^(my|our)\s|^(home|work|workplace|office|job|house|apartment|flat|place)$/i;
 
 function publicPlace(p, extra = {}) {
   // What the model is allowed to see: no coordinates.
@@ -145,7 +145,8 @@ export const tools = {
     schema: z.object({ query: z.string().trim().min(2).max(200) }),
     async run({ query }, ctx) {
       // Usual destinations (capability D): a saved label ("home", "my work") resolves to the user's own verified place.
-      const saved = savedForQuery(query, ctx.savedPlaces ?? []);
+      // All of the user's saved places are checked here on the server; only a match is returned to the model.
+      const saved = savedForQuery(query, ctx.allSavedPlaces ?? ctx.savedPlaces ?? []);
       if (saved) {
         const p = { ...saved.place, types: [], savedLabel: saved.label };
         ctx.places.set(p.placeId, p);

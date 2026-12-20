@@ -27,11 +27,28 @@ const WORK = { id: 'w1', label: 'Work', labelKey: 'work', place: { ...HOME.place
 describe('matching saved labels', () => {
   test('labels are normalized; "my"/"the" ignored; whole words only', () => {
     expect(labelKey('  My Home! ')).toBe('home');
-    expect(labelKey("Mom's place")).toBe('moms place');
+    expect(labelKey("Mom's place")).toBe('mom place');
     expect(mentionedIn('Take me home, then to my work', [HOME, WORK]).map((s) => s.label)).toEqual(['Home', 'Work']);
     expect(mentionedIn('Drive to Homestead Road', [HOME])).toEqual([]);
     expect(savedForQuery('my home', [HOME])?.label).toBe('Home');
     expect(savedForQuery('Avalon Mall', [HOME])).toBeNull();
+  });
+
+  test('everyday variations of a label: synonyms, possessives, renamed labels; exact label wins; "near work" is not Work', () => {
+    const S = (label) => ({ id: label, label, labelKey: labelKey(label), place: HOME.place });
+    const all = [S('Home'), S('Work'), S('Grandma'), S("Mom's place"), S('Gym')];
+    const said = (t) => mentionedIn(t, all).map((s) => s.label);
+    expect(said('drive to my workplace')).toEqual(['Work']);
+    expect(said('take me to the office')).toEqual(['Work']);
+    expect(said("go to grandma's")).toEqual(['Grandma']);
+    expect(said("to my mom's place")).toEqual(["Mom's place"]);
+    expect(said('my house please')).toEqual(['Home']);
+    expect(savedForQuery('My workplace', all)?.label).toBe('Work');
+    expect(savedForQuery("Gym, St. John's", all)?.label).toBe('Gym');
+    expect(savedForQuery('Starbucks near work', all)).toBeNull();
+    expect(savedForQuery('office', [S('Work'), S('Office')])?.label).toBe('Office');
+    // A renamed place matches by its new label, also for rows whose stored key predates a rename.
+    expect(mentionedIn('take me to the studio', [{ ...S('Studio'), labelKey: 'work' }]).map((s) => s.label)).toEqual(['Studio']);
   });
 });
 
@@ -54,6 +71,18 @@ describe('planner: usual destinations and saved routing preferences', () => {
     expect(system).toContain('"Home"');
     expect(system).not.toContain('Work');           // not mentioned -> not retrieved
     expect(system).not.toMatch(/47\.\d{3}/);         // never coordinates
+  });
+
+  test('a mentioned saved place is usable by placeId without geocoding; any saved place is found by geocode on the server', async () => {
+    const direct = await run([propose(AVALON.placeId)], { savedPlaces: [HOME] }).result;
+    expect(direct.status).toBe('proposed');
+    expect(direct.usedSavedPlaces).toEqual([{ label: 'Home', name: AVALON.name }]);
+    // Not mentioned in the message (so not in the prompt), but the model geocodes "my workplace": the server checks all saved places.
+    const { model, result } = run([{ tool: 'geocode_place', args: { query: 'my workplace' } }, propose('mock-village-mall')], { message: 'take me to my workplace', savedPlaces: [], allSavedPlaces: [HOME, WORK] });
+    const r = await result;
+    expect(r.status).toBe('proposed');
+    expect(r.usedSavedPlaces).toEqual([{ label: 'Work', name: 'Village Shopping Centre' }]);
+    expect(model.calls[0].find((m) => m.role === 'system').content).not.toContain('Home');
   });
 
   test('no saved "home": the server says so and nothing is guessed', async () => {
