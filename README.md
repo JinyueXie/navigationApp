@@ -127,7 +127,7 @@ docs/                 architecture, AI design, security, evaluation, database, A
   - Free or low-cost data wherever possible, to keep API cost down:
     - Statistics Canada fuel prices, called at most once a day.
     - OpenStreetMap scenic data, imported once.
-    - Road closures from 511 NL. I found the keyless Open511 API myself while my 511 NL API key was pending.
+    - Road closures from 511 NL. I found the keyless Open511 API myself while my 511 NL API key was pending. The key was approved on December 22, 2026: the app now uses the keyed 511 NL Events API when `NL511_API_KEY` is set in `server/.env` (never committed), and the keyless feed otherwise, so a fresh clone still gets real closures without a key.
   - Privacy rules: explicit preferences only, nothing inferred, no location history, deletion everywhere. The assessment PDF stays out of the repository.
   - What the UI should look like and feel like, e.g. the map-inspired sign-in page and the driving-mode behaviour.
 - **Implemented (with Claude Code):**
